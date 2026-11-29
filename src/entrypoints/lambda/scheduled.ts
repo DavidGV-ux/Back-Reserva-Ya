@@ -1,7 +1,7 @@
-import { bootstrap } from '../../infrastructure/bootstrap';
+import { bootServices } from '../../config/runtime';
 
 export async function expiredPaymentsHandler(): Promise<{ statusCode: number; body: string }> {
-  const boot = await bootstrap();
+  const boot = await bootServices();
   try {
     const result = await boot.services.payments.expirePendingPayments();
     // eslint-disable-next-line no-console
@@ -16,7 +16,7 @@ export async function expiredPaymentsHandler(): Promise<{ statusCode: number; bo
 }
 
 export async function repairTimeSlotsHandler(): Promise<{ statusCode: number; body: string }> {
-  const boot = await bootstrap();
+  const boot = await bootServices();
   try {
     const result = await boot.services.payments.repairTimeSlots();
     // eslint-disable-next-line no-console
@@ -31,7 +31,7 @@ export async function repairTimeSlotsHandler(): Promise<{ statusCode: number; bo
 }
 
 export async function sendRemindersHandler(): Promise<{ statusCode: number; body: string }> {
-  const boot = await bootstrap();
+  const boot = await bootServices();
   try {
     const result = await boot.services.notifications.dispatchDueReminders();
     // eslint-disable-next-line no-console

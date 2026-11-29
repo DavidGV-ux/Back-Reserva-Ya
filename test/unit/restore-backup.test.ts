@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { MongoClient, Db } from 'mongodb';
 import { buildBackupBuffer } from '../../src/infrastructure/backup/create-backup';
 import { parseBackupBuffer } from '../../src/infrastructure/backup/restore-backup';
+import { resolveTestMongoUri } from '../helpers/mongo';
 
 describe('parseBackupBuffer (unit, usando datos reales de Mongo)', () => {
   it('recupera exactamente los mismos documentos que se guardaron', async () => {
-    const uri = process.env.MONGODB_URI_TEST ?? 'mongodb://localhost:27017/reservaya_test_restore';
-    const client = new MongoClient(uri);
+    const client = new MongoClient(await resolveTestMongoUri());
     await client.connect();
     const db: Db = client.db();
     await db.dropDatabase();
