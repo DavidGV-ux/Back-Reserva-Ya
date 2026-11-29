@@ -65,7 +65,7 @@ export interface TestDbOptions {
 const cache = new Map<string, TestDb>();
 let memoryReplSet: MongoMemoryReplSet | null = null;
 
-async function resolveTestMongoUri(): Promise<string> {
+export async function resolveTestMongoUri(): Promise<string> {
   if (process.env.MONGODB_URI_TEST) {
     return process.env.MONGODB_URI_TEST;
   }
