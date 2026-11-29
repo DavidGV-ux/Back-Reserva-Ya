@@ -435,7 +435,15 @@ export class ProfileUseCases {
     };
     await this.repos.userProfiles.upsert(profile);
 
-    // Enviar invitación de bienvenida por WhatsApp.
+    // Marcar como completado antes de la invitación: el polling del Front no
+    // debe esperar al envío por WhatsApp para iniciar sesión. El TTL limpia
+    // este registro después.
+    await this.repos.pendingRegistrations.markCompleted(input.id, {
+      keycloakUserId: created.sub,
+      completedAt: new Date().toISOString(),
+    });
+
+    // Enviar invitación de bienvenida por WhatsApp (best-effort).
     const sent = await this.#sendInvite(profile);
     if (sent) {
       await this.repos.userProfiles.upsert({
@@ -443,13 +451,6 @@ export class ProfileUseCases {
         inviteSentAt: new Date().toISOString(),
       });
     }
-
-    // Marcar como completado (no borrar de inmediato): el frontend consulta
-    // verify-status para iniciar sesión automáticamente. El TTL lo limpia después.
-    await this.repos.pendingRegistrations.markCompleted(input.id, {
-      keycloakUserId: created.sub,
-      completedAt: new Date().toISOString(),
-    });
 
     return { keycloakUserId: created.sub };
   }

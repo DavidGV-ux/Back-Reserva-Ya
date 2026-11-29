@@ -248,6 +248,45 @@ describe('ProfileUseCases — reintento de registro (bucle de verificación)', (
     expect(second.id).toBe(first.id);
   });
 
+  it('marca completado antes de esperar a la invitación de WhatsApp', async () => {
+    const first = await usecases.requestCode(baseInput);
+    await usecases.verifyCodeById({ id: first.id, code: first.code });
+
+    const originalEndpoint = process.env.WHATSAPP_EVENTS_ENDPOINT;
+    const originalFetch = globalThis.fetch;
+    const originalMarkCompleted = pendings.markCompleted.bind(pendings);
+    const order: string[] = [];
+    let finishInvite: (value: unknown) => void = () => {};
+
+    process.env.WHATSAPP_EVENTS_ENDPOINT = 'http://localhost/internal/events';
+    globalThis.fetch = (async () => {
+      order.push('invite-start');
+      return new Promise((resolve) => {
+        finishInvite = resolve;
+      });
+    }) as typeof fetch;
+    pendings.markCompleted = async (id, data) => {
+      order.push('completed');
+      return originalMarkCompleted(id, data);
+    };
+
+    try {
+      const completion = usecases.completeRegistration({
+        id: first.id,
+        identity: { createUser: async () => ({ sub: 'kc-fast' }) },
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(order).toEqual(['completed', 'invite-start']);
+
+      finishInvite({ ok: true });
+      await completion;
+    } finally {
+      process.env.WHATSAPP_EVENTS_ENDPOINT = originalEndpoint;
+      globalThis.fetch = originalFetch;
+      pendings.markCompleted = originalMarkCompleted;
+    }
+  });
+
   it('reenviar el mensaje tras completar el registro sigue devolviendo éxito idempotente', async () => {
     const first = await usecases.requestCode(baseInput);
     await usecases.verifyVerificationTokenByPhone({
