@@ -1,4 +1,4 @@
-import { ConflictError, NotFoundError, ValidationError } from '../../../shared/errors';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../../shared/errors';
 import { containsInappropriateText } from '../../../shared/text';
 import {
   defaultWeeklySchedule,
@@ -16,7 +16,7 @@ import {
 } from '../../../domain/ports/repositories';
 import { IdentityGateway } from '../../../domain/ports/gateways';
 import { hexId, uuid } from '../../../shared/id';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 export interface Actor {
   keycloakUserId: string;
@@ -26,6 +26,17 @@ export interface Actor {
 }
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+const normalizeTenantName = (name: string): string =>
+  name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+
+const hashLifecycleToken = (token: string): string =>
+  createHash('sha256').update(token).digest('hex');
 
 const SETTING_RANGES: Partial<Record<keyof Tenant['settings'], readonly [number, number]>> = {
   slotGranularityMinutes: [1, 1440],
@@ -105,6 +116,7 @@ export class OnboardingUseCases {
     if (publicTexts.some(containsInappropriateText)) {
       throw new ValidationError('texto inapropiado en los datos del negocio');
     }
+    await this.assertNameAvailableForOwner(input.actor.keycloakUserId, input.name);
     if (await this.deps.tenants.findBySlug(input.slug)) {
       throw new ConflictError('SLUG_TAKEN', `slug ${input.slug} is already used`);
     }
@@ -167,6 +179,67 @@ export class OnboardingUseCases {
     }
 
     return { tenant, ownerRoleGranted: true };
+  }
+
+  /** Solicita archivar/eliminar enviando un enlace de confirmación al correo del dueño. */
+  async requestLifecycleChange(input: {
+    actor: Actor;
+    tenantId: string;
+    action: 'archive' | 'delete';
+    frontBaseUrl: string;
+  }): Promise<{ expiresAt: string }> {
+    await this.assertOwner(input.tenantId, input.actor.keycloakUserId);
+    const tenant = await this.deps.tenants.findById(input.tenantId);
+    if (!tenant || (tenant.status && tenant.status !== 'active')) {
+      throw new ConflictError('TENANT_NOT_ACTIVE', `tenant ${input.tenantId} is not active`);
+    }
+    const identityUser = await this.deps.identity.findBySub(input.actor.keycloakUserId);
+    if (!identityUser?.email && !input.actor.email) {
+      throw new ValidationError('EMAIL_REQUIRED', { field: 'email' });
+    }
+
+    const token = randomBytes(24).toString('base64url');
+    const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
+    await this.deps.tenants.setLifecycleRequest(
+      input.tenantId,
+      { action: input.action, tokenHash: hashLifecycleToken(token), expiresAt },
+      input.actor.keycloakUserId,
+    );
+
+    const redirect = new URL(`${input.frontBaseUrl.replace(/\/$/, '')}/app`);
+    redirect.searchParams.set('tenantAction', token);
+    redirect.searchParams.set('tenantId', input.tenantId);
+    try {
+      await this.deps.identity.sendVerifyEmail(input.actor.keycloakUserId, redirect.toString());
+    } catch {
+      await this.deps.tenants.setLifecycleRequest(input.tenantId, null, input.actor.keycloakUserId);
+      throw new ValidationError('EMAIL_SEND_FAILED', { channel: 'email' });
+    }
+    return { expiresAt };
+  }
+
+  /** Confirma el cambio de estado con el token enviado al correo registrado. */
+  async confirmLifecycleChange(input: {
+    actor: Actor;
+    tenantId: string;
+    token: string;
+  }): Promise<{ status: 'archived' | 'deleted' }> {
+    await this.assertOwner(input.tenantId, input.actor.keycloakUserId);
+    const tenant = await this.deps.tenants.findById(input.tenantId);
+    const request = tenant?.lifecycleRequest;
+    if (!request || request.tokenHash !== hashLifecycleToken(input.token)) {
+      throw new ValidationError('LIFECYCLE_TOKEN_INVALID', { field: 'tenantAction' });
+    }
+    if (new Date(request.expiresAt).getTime() < Date.now()) {
+      throw new ValidationError('LIFECYCLE_TOKEN_EXPIRED', { field: 'tenantAction' });
+    }
+    const status = request.action === 'archive' ? 'archived' : 'deleted';
+    const updated = await this.deps.tenants.applyLifecycle(
+      input.tenantId,
+      status,
+      input.actor.keycloakUserId,
+    );
+    return { status: (updated.status as 'archived' | 'deleted') ?? request.action };
   }
 
   /**
@@ -321,6 +394,36 @@ export class OnboardingUseCases {
       });
     }
     return rows;
+  }
+
+  private async assertOwner(tenantId: string, keycloakUserId: string): Promise<void> {
+    const memberships = await this.deps.tenantUsers.findByKeycloakAndTenant(tenantId, keycloakUserId);
+    if (!memberships.some((m) => m.role === 'owner' && m.status === 'active')) {
+      throw new ForbiddenError(`Owner membership required in tenant ${tenantId}`);
+    }
+  }
+
+  private async assertNameAvailableForOwner(keycloakUserId: string, name: string): Promise<void> {
+    const memberships = await this.deps.tenantUsers.findByIdentity(keycloakUserId);
+    const ownerTenantIds = memberships
+      .filter((m) => m.role === 'owner' && m.status === 'active')
+      .map((m) => m.tenantId);
+    if (!ownerTenantIds.length) return;
+    const normalized = normalizeTenantName(name);
+    const tenants = await this.deps.tenants.list();
+    const duplicate = tenants.some(
+      (t) =>
+        ownerTenantIds.includes(t.tenantId) &&
+        (t.status ?? 'active') === 'active' &&
+        normalizeTenantName(t.name) === normalized,
+    );
+    if (duplicate) {
+      throw new ConflictError(
+        'TENANT_NAME_TAKEN',
+        `Ya tienes un negocio activo llamado ${name.trim()}. Archívalo o elimínalo para crear uno con el mismo nombre.`,
+        { field: 'name', name: name.trim() },
+      );
+    }
   }
 }
 

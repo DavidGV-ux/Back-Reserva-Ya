@@ -75,8 +75,13 @@ function statusFor(code: string): number {
     case 'KEYCLOAK_USER_LINKED':
     case 'PLAN_EXISTS':
     case 'TENANT_ALREADY_HAS_OWNER':
+    case 'TENANT_NAME_TAKEN':
     case 'EMAIL_TAKEN':
       return 409;
+    case 'EMAIL_REQUIRED':
+    case 'EMAIL_SEND_FAILED':
+    case 'LIFECYCLE_TOKEN_INVALID':
+    case 'LIFECYCLE_TOKEN_EXPIRED':
     case 'VALIDATION_ERROR':
       return 422;
     case 'CODE_RATE_LIMITED':

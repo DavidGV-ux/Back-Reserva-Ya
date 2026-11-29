@@ -360,7 +360,18 @@ export class TenantsUseCases {
   async myTenants(input: {
     keycloakUserId: string;
     role?: 'owner' | 'professional' | 'client';
-  }): Promise<Array<{ tenantId: string; slug: string; name: string; role: string; roles: string[] }>> {
+  }): Promise<
+    Array<{
+      tenantId: string;
+      slug: string;
+      name: string;
+      role: string;
+      roles: string[];
+      status: 'active' | 'archived' | 'deleted';
+      archivedAt?: string | null;
+      deletedAt?: string | null;
+    }>
+  > {
     const memberships = await this.repos.tenantUsers.findByIdentity(input.keycloakUserId);
     const scoped = input.role
       ? memberships.filter((m) => m.role === input.role)
@@ -376,9 +387,11 @@ export class TenantsUseCases {
       row.roles.add(m.role);
       byTenant.set(m.tenantId, row);
     }
-    const rows: Array<{ tenantId: string; slug: string; name: string; role: string; roles: string[] }> = [];
+    const allTenants = await this.repos.tenants.list(true);
+    const tenantsById = new Map(allTenants.map((t) => [t.tenantId, t]));
+    const rows: Awaited<ReturnType<TenantsUseCases['myTenants']>> = [];
     for (const [tenantId, row] of byTenant) {
-      const tenant = await this.repos.tenants.findById(tenantId);
+      const tenant = tenantsById.get(tenantId);
       const roles = [...row.roles].sort((a, b) => (ROLE_PRIORITY[a] ?? 99) - (ROLE_PRIORITY[b] ?? 99));
       rows.push({
         tenantId,
@@ -386,6 +399,9 @@ export class TenantsUseCases {
         name: tenant?.name ?? row.name,
         role: roles[0] ?? 'client',
         roles,
+        status: tenant?.status ?? (tenant?.deletedAt ? 'deleted' : 'active'),
+        archivedAt: tenant?.archivedAt,
+        deletedAt: tenant?.deletedAt,
       });
     }
     return rows.sort(

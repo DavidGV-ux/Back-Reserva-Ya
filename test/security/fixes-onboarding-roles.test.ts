@@ -70,7 +70,10 @@ function makeOnboardingDeps(services: Service[] = []) {
         return p;
       }),
     },
-    tenantUsers: { createOrUpdate: vi.fn(async () => {}) },
+    tenantUsers: {
+      createOrUpdate: vi.fn(async () => {}),
+      findByIdentity: vi.fn(async () => []),
+    },
     identity: {
       provider: 'noop',
       ensureRealmRole: vi.fn(async () => {}),

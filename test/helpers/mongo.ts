@@ -18,6 +18,7 @@ import {
 
 export class NoopIdentityGateway implements IdentityGateway {
   readonly provider = 'noop';
+  readonly sentVerifyEmails: string[] = [];
   private nextSub = 'kc-test-0000';
   async ensureRealmRole(): Promise<void> {}
   async createUser(input: {
@@ -42,6 +43,9 @@ export class NoopIdentityGateway implements IdentityGateway {
   }
   async findBySub(): Promise<IdentityUser | null> {
     return null;
+  }
+  async sendVerifyEmail(_sub: string, redirectUri: string): Promise<void> {
+    this.sentVerifyEmails.push(redirectUri);
   }
 }
 

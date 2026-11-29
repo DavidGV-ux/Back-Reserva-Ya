@@ -30,6 +30,7 @@ export class KeycloakAdminGateway implements IdentityGateway {
   private readonly realm: string;
   private readonly clientId: string;
   private readonly clientSecret: string;
+  private readonly verifyClientId: string;
   private token: { value: string; expiresAt: number } | null = null;
 
   constructor(input: {
@@ -37,11 +38,13 @@ export class KeycloakAdminGateway implements IdentityGateway {
     realm: string;
     clientId: string;
     clientSecret: string;
+    verifyClientId?: string;
   }) {
     this.baseUrl = input.baseUrl.replace(/\/$/, '');
     this.realm = input.realm;
     this.clientId = input.clientId;
     this.clientSecret = input.clientSecret;
+    this.verifyClientId = input.verifyClientId ?? input.clientId;
   }
 
   private async accessToken(): Promise<string> {
@@ -247,6 +250,19 @@ export class KeycloakAdminGateway implements IdentityGateway {
     const mapped = await this.request('POST', `${path}/role-mappings/realm`, [roleRep]);
     if (!mapped.ok && mapped.status !== 204) {
       throw new Error(`Identity provider role mapping failed (${mapped.status})`);
+    }
+  }
+
+  async sendVerifyEmail(sub: string, redirectUri: string): Promise<void> {
+    const path = await this.userPath(sub);
+    if (!path) throw new Error(`Identity provider user ${sub} not found`);
+    const query = new URLSearchParams({
+      client_id: this.verifyClientId,
+      redirect_uri: redirectUri,
+    });
+    const res = await this.request('PUT', `${path}/send-verify-email?${query.toString()}`);
+    if (!res.ok && res.status !== 204) {
+      throw new Error(`Identity provider verification email failed (${res.status})`);
     }
   }
 }

@@ -69,6 +69,55 @@ describe('onboarding (integration)', () => {
     ).rejects.toMatchObject({ code: 'SLUG_TAKEN' });
   });
 
+  it('rechaza un nombre duplicado del mismo dueño aunque cambie el slug', async () => {
+    await expect(
+      ctx.services.onboarding.onboardTenant({
+        actor: { keycloakUserId: 'kc-owner-1', email: 'owner@example.com' },
+        slug: 'salon-aurora-2',
+        name: 'Salón Aurora',
+        currency: 'COP',
+      }),
+    ).rejects.toMatchObject({ code: 'TENANT_NAME_TAKEN' });
+  });
+
+  it('archiva un negocio solo con el token enviado al correo', async () => {
+    await ctx.services.onboarding.onboardTenant({
+      actor: { keycloakUserId: 'kc-owner-lifecycle', email: 'life@example.com' },
+      slug: 'negocio-ciclo',
+      name: 'Negocio Ciclo',
+      currency: 'COP',
+    });
+    const identity = ctx.services.identity as NoopIdentityGateway;
+    await ctx.services.onboarding.requestLifecycleChange({
+      actor: { keycloakUserId: 'kc-owner-lifecycle', email: 'life@example.com' },
+      tenantId: 'negocio-ciclo',
+      action: 'archive',
+      frontBaseUrl: 'https://front.test',
+    });
+    const redirect = new URL(identity.sentVerifyEmails.at(-1)!);
+    const token = redirect.searchParams.get('tenantAction')!;
+    expect(redirect.searchParams.get('tenantId')).toBe('negocio-ciclo');
+
+    const result = await ctx.services.onboarding.confirmLifecycleChange({
+      actor: { keycloakUserId: 'kc-owner-lifecycle' },
+      tenantId: 'negocio-ciclo',
+      token,
+    });
+    expect(result.status).toBe('archived');
+    const tenants = await ctx.repos.tenants.list(true);
+    const archived = tenants.find((t) => t.tenantId === 'negocio-ciclo');
+    expect(archived?.status).toBe('archived');
+    expect(archived?.lifecycleRequest).toBeNull();
+
+    await expect(
+      ctx.services.onboarding.confirmLifecycleChange({
+        actor: { keycloakUserId: 'kc-owner-lifecycle' },
+        tenantId: 'negocio-ciclo',
+        token,
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+  });
+
   it('invita a un profesional con cuenta y membresía', async () => {
     const result = await ctx.services.onboarding.inviteProfessional({
       actor: { keycloakUserId: 'kc-owner-1' },

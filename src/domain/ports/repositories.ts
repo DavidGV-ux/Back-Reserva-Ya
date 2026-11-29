@@ -3,7 +3,7 @@ import { AvailabilityBlock, TimeSlot } from '../entities/availability';
 import { Professional, Service } from '../entities/catalog';
 import { LedgerEntry, PaymentTransaction } from '../entities/payments';
 import { Notification } from '../entities/notifications';
-import { Plan, Tenant } from '../entities/tenant';
+import { Plan, Tenant, TenantLifecycleRequest, TenantLifecycleStatus } from '../entities/tenant';
 import { PlatformUser, TenantUser } from '../entities/notifications';
 import { UserProfile } from '../entities/profile';
 import { PendingRegistration } from '../entities/pending-registration';
@@ -27,6 +27,16 @@ export interface TenantRepository {
   create(tenant: Tenant, actor: string): Promise<Tenant>;
   update(tenant: Tenant, actor: string): Promise<Tenant>;
   softDelete(tenantId: string, actor: string): Promise<void>;
+  setLifecycleRequest(
+    tenantId: string,
+    request: TenantLifecycleRequest | null,
+    actor: string,
+  ): Promise<void>;
+  applyLifecycle(
+    tenantId: string,
+    status: Exclude<TenantLifecycleStatus, 'active'>,
+    actor: string,
+  ): Promise<Tenant>;
 }
 
 /**

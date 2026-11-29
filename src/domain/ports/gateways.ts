@@ -115,4 +115,5 @@ export interface IdentityGateway {
   deleteUser(sub: string): Promise<void>;
   findByEmail(email: string): Promise<IdentityUser | null>;
   findBySub(sub: string): Promise<IdentityUser | null>;
+  sendVerifyEmail(sub: string, redirectUri: string): Promise<void>;
 }

@@ -178,6 +178,20 @@ db.createCollection("tenants", {
           bsonType: "string",
           enum: ["active", "suspended", "migration"]
         },
+        status: {
+          bsonType: "string",
+          enum: ["active", "archived", "deleted"]
+        },
+        archived_at: { bsonType: ["date", "null"] },
+        lifecycle_request: {
+          bsonType: ["object", "null"],
+          required: ["action", "token_hash", "expires_at"],
+          properties: {
+            action: { bsonType: "string", enum: ["archive", "delete"] },
+            token_hash: { bsonType: "string" },
+            expires_at: { bsonType: "string" }
+          }
+        },
         ...auditFields,
         ...softDeleteField
       }
