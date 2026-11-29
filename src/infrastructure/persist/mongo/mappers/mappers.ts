@@ -67,6 +67,10 @@ export function tenantToDomain(doc: Doc): Tenant {
     brandColor: typeof doc.brand_color === 'string' ? doc.brand_color : undefined,
     address: doc.address as string | undefined,
     phone: doc.phone as string | undefined,
+    legalAcceptance:
+      typeof doc.legal_accepted_at === 'string' && typeof doc.legal_version === 'string'
+        ? { acceptedAt: doc.legal_accepted_at, version: doc.legal_version }
+        : undefined,
     settings: settingsFromDoc(doc),
     bookingStatus: (doc.booking_status as Tenant['bookingStatus']) ?? 'active',
     version: intToNumber(doc.version ?? 1),

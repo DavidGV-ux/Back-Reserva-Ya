@@ -17,8 +17,14 @@ export const onboardingSchema = z.object({
   country: z.string().optional(),
   city: z.string().optional(),
   currency: z.enum(['COP', 'USD']).default('COP'),
-  phone: z.string().optional(),
+  phone: z.string().regex(/^\+?[0-9\s()\-]*$/, 'teléfono inválido').optional(),
   address: z.string().optional(),
+  legal: z
+    .object({
+      privacy: z.literal(true),
+      terms: z.literal(true),
+      version: z.string().min(1).default('2026-11-29'),
+    }),
   logoUrl: z.string().optional(),
   coverUrl: z.string().optional(),
   settings: z
@@ -65,6 +71,10 @@ export function onboardingRouter(services: AppServices, verifier: KeycloakVerifi
         currency: body.currency,
         phone: body.phone,
         address: body.address,
+        legal: {
+          acceptedAt: new Date().toISOString(),
+          version: body.legal.version,
+        },
         logoUrl: body.logoUrl,
         coverUrl: body.coverUrl,
         settings: body.settings

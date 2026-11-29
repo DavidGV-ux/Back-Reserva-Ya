@@ -22,7 +22,12 @@ const versionedPatch = (rolesRoutes as any).versionedPatch as { safeParse(v: unk
 const tempPassword = (onboardingModule as any).tempPassword as () => string;
 
 const ACTOR = { keycloakUserId: 'kc-owner' };
-const BASE = { slug: 'salon-test', name: 'Salón Test', currency: 'COP' as const };
+const BASE = {
+  slug: 'salon-test',
+  name: 'Salón Test',
+  currency: 'COP' as const,
+  legal: { privacy: true, terms: true, version: '2026-11-29' },
+};
 
 function makeService(id: string, tenantId: string): Service {
   return {
@@ -208,6 +213,27 @@ describe('fixes de seguridad — onboarding, roles, disponibilidad', () => {
       .set(auth);
     expect(own.status).toBe(200);
     expect(professionalAgenda).toHaveBeenCalledWith(expect.objectContaining({ professionalId: 'prof-me' }));
+  });
+
+  it('RY-LEGAL-PROFANITY: exige consentimiento y rechaza texto inapropiado', async () => {
+    expect(onboardingSchema.safeParse({ slug: 'salon-test', name: 'Salón Test', currency: 'COP' }).success).toBe(false);
+    expect(onboardingSchema.safeParse({ ...BASE, legal: { privacy: false, terms: true } }).success).toBe(false);
+    expect(onboardingSchema.safeParse({ ...BASE, phone: '+57 300 123 4567' }).success).toBe(true);
+    expect(onboardingSchema.safeParse({ ...BASE, phone: '+57 abc 123' }).success).toBe(false);
+
+    const { deps, createdTenants } = makeOnboardingDeps();
+    const uc = new OnboardingUseCases(deps);
+    await expect(
+      uc.onboardTenant({ ...BASE, actor: ACTOR, name: 'Salón Mierda' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(createdTenants).toHaveLength(0);
+
+    await uc.onboardTenant({
+      ...BASE,
+      actor: ACTOR,
+      legal: { acceptedAt: '2026-11-29T12:00:00.000Z', version: '2026-11-29' },
+    });
+    expect(createdTenants[0]!.legalAcceptance).toMatchObject({ version: '2026-11-29' });
   });
 
   it('RY-TEMP-PASSWORD-MATHRANDOM: tempPassword es aleatoria y no depende de Date.now/Math.random', () => {

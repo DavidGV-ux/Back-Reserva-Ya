@@ -1,4 +1,5 @@
 import { ConflictError, NotFoundError, ValidationError } from '../../../shared/errors';
+import { containsInappropriateText } from '../../../shared/text';
 import {
   defaultWeeklySchedule,
   normalizeWeeklySchedule,
@@ -89,6 +90,7 @@ export class OnboardingUseCases {
     currency: 'COP' | 'USD';
     phone?: string;
     address?: string;
+    legal?: { acceptedAt: string; version: string };
     logoUrl?: string;
     coverUrl?: string;
     settings?: Partial<Tenant['settings']>;
@@ -98,6 +100,10 @@ export class OnboardingUseCases {
     }
     if (!input.name?.trim()) {
       throw new ValidationError('name is required');
+    }
+    const publicTexts = [input.name, input.tagline, input.description, input.address];
+    if (publicTexts.some(containsInappropriateText)) {
+      throw new ValidationError('texto inapropiado en los datos del negocio');
     }
     if (await this.deps.tenants.findBySlug(input.slug)) {
       throw new ConflictError('SLUG_TAKEN', `slug ${input.slug} is already used`);
@@ -135,6 +141,7 @@ export class OnboardingUseCases {
       city: input.city,
       address: input.address,
       phone: input.phone,
+      legalAcceptance: input.legal,
       logoUrl: input.logoUrl,
       coverUrl: input.coverUrl,
       settings: mergedSettings,
