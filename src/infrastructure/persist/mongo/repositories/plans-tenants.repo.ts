@@ -1,6 +1,6 @@
 import { ClientSession, Db } from 'mongodb';
 import { ConflictError, NotFoundError } from '../../../../shared/errors';
-import { Plan, Tenant } from '../../../../domain/entities';
+import { Plan, Tenant, TenantLifecycleRequest } from '../../../../domain/entities';
 import { PlanRepository, TenantRepository } from '../../../../domain/ports/repositories';
 import { auditCreate, assertUpdated, coll, occUpdate } from './base';
 import { bsonId, bsonInt, bsonMoney } from '../bson';
@@ -98,9 +98,9 @@ export class TenantMongoRepository implements TenantRepository {
     return doc ? tenantToDomain(doc as unknown as TenantDoc) : null;
   }
 
-  async list(): Promise<Tenant[]> {
+  async list(includeDeleted = false): Promise<Tenant[]> {
     const docs = await this.collection
-      .find({ deleted_at: null }, { session: this.session })
+      .find(includeDeleted ? {} : { deleted_at: null }, { session: this.session })
       .sort({ name: 1 })
       .toArray();
     return docs.map((d) => tenantToDomain(d as unknown as TenantDoc));
@@ -153,6 +153,9 @@ export class TenantMongoRepository implements TenantRepository {
         legal_version: tenant.legalAcceptance?.version ?? null,
         settings,
         booking_status: tenant.bookingStatus,
+        status: tenant.status ?? 'active',
+        archived_at: null,
+        lifecycle_request: null,
         deleted_at: null,
       },
       actor,
@@ -203,9 +206,59 @@ export class TenantMongoRepository implements TenantRepository {
       this.collection,
       { _id: bsonId(tenant.id) },
       tenant.version,
-      { deleted_at: new Date() },
+      { deleted_at: new Date(), status: 'deleted' },
       actor,
       this.session,
     );
+  }
+
+  async setLifecycleRequest(
+    tenantId: string,
+    request: TenantLifecycleRequest | null,
+    actor: string,
+  ): Promise<void> {
+    const tenant = await this.findById(tenantId);
+    if (!tenant) throw new NotFoundError('Tenant', tenantId);
+    await occUpdate(
+      this.collection,
+      { _id: bsonId(tenant.id) },
+      tenant.version,
+      {
+        lifecycle_request: request
+          ? {
+              action: request.action,
+              token_hash: request.tokenHash,
+              expires_at: request.expiresAt,
+            }
+          : null,
+      },
+      actor,
+      this.session,
+    );
+  }
+
+  async applyLifecycle(
+    tenantId: string,
+    status: 'archived' | 'deleted',
+    actor: string,
+  ): Promise<Tenant> {
+    const tenant = await this.findById(tenantId);
+    if (!tenant) throw new NotFoundError('Tenant', tenantId);
+    const now = new Date();
+    const updated = await occUpdate(
+      this.collection,
+      { _id: bsonId(tenant.id) },
+      tenant.version,
+      {
+        status,
+        archived_at: status === 'archived' ? now : null,
+        deleted_at: status === 'deleted' ? now : null,
+        booking_status: 'suspended',
+        lifecycle_request: null,
+      },
+      actor,
+      this.session,
+    );
+    return tenantToDomain((updated ?? tenant) as unknown as TenantDoc);
   }
 }

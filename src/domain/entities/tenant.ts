@@ -29,6 +29,14 @@ export interface SoftDeleteFields {
   deletedAt: string | null;
 }
 
+export type TenantLifecycleStatus = 'active' | 'archived' | 'deleted';
+
+export interface TenantLifecycleRequest {
+  action: 'archive' | 'delete';
+  tokenHash: string;
+  expiresAt: string;
+}
+
 export interface Plan {
   id: string;
   name: string;
@@ -64,6 +72,9 @@ export interface Tenant {
   tenantId: string;
   slug: string;
   deletedAt?: string | null;
+  status?: TenantLifecycleStatus;
+  archivedAt?: string | null;
+  lifecycleRequest?: TenantLifecycleRequest | null;
   planId: string;
   name: string;
   tagline: string;

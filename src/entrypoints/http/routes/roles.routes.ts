@@ -11,6 +11,7 @@ import {
 import { KeycloakVerifier } from '../../../infrastructure/auth/keycloak';
 import { z } from 'zod';
 import { WeeklySchedule } from '../../../domain/entities/catalog';
+import { env } from '../../../config/env';
 import { param } from './params';
 
 const serviceSchema = z.object({
@@ -81,6 +82,13 @@ const profileSchema = z
     { message: 'at least one profile field must be provided' },
   );
 
+const lifecycleSchema = z.object({
+  action: z.enum(['archive', 'delete']),
+});
+const lifecycleConfirmSchema = z.object({
+  token: z.string().min(1),
+});
+
 const phoneChangeSchema = z.object({ phone: z.string().min(7, 'teléfono requerido') });
 const phoneResendSchema = z.object({
   id: z.string().min(1),
@@ -131,6 +139,46 @@ export function rolesRouter(services: AppServices, verifier: KeycloakVerifier): 
         role,
       });
       res.json(tenants);
+    }),
+  );
+
+  router.post(
+    '/owner/:tenantId/lifecycle',
+    requireAuth(verifier),
+    requireTenantMembership(services, ['owner']),
+    asyncRoute(async (req, res) => {
+      const parsed = lifecycleSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new ValidationError('invalid lifecycle payload', { issues: parsed.error.issues });
+      }
+      const result = await services.onboarding.requestLifecycleChange({
+        actor: {
+          keycloakUserId: req.principal!.sub,
+          email: req.principal!.email,
+        },
+        tenantId: param(req, 'tenantId'),
+        action: parsed.data.action,
+        frontBaseUrl: env.frontBaseUrl,
+      });
+      res.json({ ...result, message: 'Revisa tu correo para confirmar esta acción.' });
+    }),
+  );
+
+  router.post(
+    '/owner/:tenantId/lifecycle/confirm',
+    requireAuth(verifier),
+    requireTenantMembership(services, ['owner']),
+    asyncRoute(async (req, res) => {
+      const parsed = lifecycleConfirmSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new ValidationError('invalid lifecycle confirmation', { issues: parsed.error.issues });
+      }
+      const result = await services.onboarding.confirmLifecycleChange({
+        actor: { keycloakUserId: req.principal!.sub },
+        tenantId: param(req, 'tenantId'),
+        token: parsed.data.token,
+      });
+      res.json(result);
     }),
   );
 

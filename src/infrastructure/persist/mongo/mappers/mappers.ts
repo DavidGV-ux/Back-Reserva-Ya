@@ -53,6 +53,15 @@ export function tenantToDomain(doc: Doc): Tenant {
     id: idToStr(doc._id),
     tenantId: String(doc.tenant_id ?? ''),
     slug: String(doc.slug ?? ''),
+    status: (doc.status as Tenant['status']) ?? 'active',
+    archivedAt: doc.archived_at ? dateToIso(doc.archived_at) : null,
+    lifecycleRequest: doc.lifecycle_request
+      ? {
+          action: String((doc.lifecycle_request as Doc).action ?? 'archive') as 'archive' | 'delete',
+          tokenHash: String((doc.lifecycle_request as Doc).token_hash ?? ''),
+          expiresAt: String((doc.lifecycle_request as Doc).expires_at ?? ''),
+        }
+      : null,
     planId: String(doc.plan_code ?? ''),
     name: String(doc.name ?? ''),
     tagline: String(doc.tagline ?? ''),

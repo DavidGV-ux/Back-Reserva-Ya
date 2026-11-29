@@ -34,6 +34,7 @@ export async function bootstrap(): Promise<BootContext> {
       realm: identityRealm,
       clientId: env.oidcAdminClientId,
       clientSecret: env.oidcAdminClientSecret,
+      verifyClientId: env.oidcClientId,
     }),
     settings: {
       frontBaseUrl: env.frontBaseUrl,
