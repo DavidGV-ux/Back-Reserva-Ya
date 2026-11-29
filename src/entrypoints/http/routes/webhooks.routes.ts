@@ -3,7 +3,12 @@ import { Router, Request } from 'express';
 import { AppServices } from '../../../application/container';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../../shared/errors';
 import { asyncRoute } from '../middleware/errors';
-import { buildMockPaymentEvent, demoEventSchema, DemoPaymentAction } from '../../../infrastructure/integrations/payments/mock-payment';
+import {
+  buildMockPaymentEvent,
+  demoEventSchema,
+  DemoPaymentAction,
+  mockWebhookEventSchema,
+} from '../../../infrastructure/integrations/payments/mock-payment';
 import { param } from './params';
 
 interface RawBodyRequest extends Request {
@@ -38,6 +43,14 @@ export function webhookRouter(services: AppServices): Router {
   router.post(
     '/payments',
     asyncRoute(async (req, res) => {
+      if (services.payments.provider === 'mock') {
+        const configuredSecret = process.env.DEMO_WEBHOOK_SECRET;
+        if (!configuredSecret || !secretMatches(demoSecretFrom(req), configuredSecret)) {
+          throw new ForbiddenError('invalid payment webhook secret');
+        }
+        const parsed = mockWebhookEventSchema.safeParse(req.body);
+        if (!parsed.success) throw new ValidationError('invalid payment event', { issues: parsed.error.issues });
+      }
       const tenantId = typeof req.headers['x-tenant-id'] === 'string' ? req.headers['x-tenant-id'] : undefined;
       const result = await services.payments.processWebhook({
         rawEvent: toEnvelope(req),

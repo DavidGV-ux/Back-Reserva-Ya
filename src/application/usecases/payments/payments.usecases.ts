@@ -19,9 +19,16 @@ import { NotificationsUseCases } from '../notifications/notifications.usecases';
 
 export interface PaymentEventResult {
   handled: boolean;
-  reason?: 'duplicate' | 'unknown_reference' | 'pending';
+  reason?: 'duplicate' | 'unknown_reference' | 'pending' | 'invalid_reference';
   transaction?: PaymentTransaction;
   appointment?: Appointment;
+}
+
+const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const SAFE_REFERENCE = /^[A-Za-z0-9_-]{1,128}$/;
+
+function safeText(value: unknown, pattern: RegExp): string | undefined {
+  return typeof value === 'string' && pattern.test(value) ? value : undefined;
 }
 
 export interface ExpiryResult {
@@ -53,7 +60,12 @@ export class PaymentsUseCases {
 
   async processWebhook(input: { rawEvent: unknown; tenantId?: string }): Promise<PaymentEventResult> {
     const event = await this.gateway.confirmEvent(input.rawEvent);
-    const requestedTenantId = (event.metadata?.tenantId as string | undefined) ?? input.tenantId;
+    const requestedTenantId =
+      safeText(event.metadata?.tenantId, SAFE_ID) ?? safeText(input.tenantId, SAFE_ID);
+    const internalReference = safeText(event.internalReference, SAFE_REFERENCE);
+    if (!internalReference) {
+      return { handled: false, reason: 'invalid_reference' as const };
+    }
 
     const result = await this.uow.withTransaction(async (tx) => {
       const alreadyProcessed = await tx.paymentTransactions.findByProviderEvent(
@@ -64,7 +76,7 @@ export class PaymentsUseCases {
 
       const existing = await tx.paymentTransactions.findByInternalReference(
         requestedTenantId,
-        event.internalReference,
+        internalReference,
       );
       if (!existing) return { handled: false, reason: 'unknown_reference' as const };
 

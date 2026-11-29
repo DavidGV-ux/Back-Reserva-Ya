@@ -227,6 +227,9 @@ export class PayuPaymentGateway implements PaymentGatewayProvider {
     if (!payload.merchant_id) {
       throw new UnsupportedPaymentPayloadError('PayU confirmation is missing merchant_id');
     }
+    if (String(payload.merchant_id) !== this.config.merchantId) {
+      throw new EventSignatureError('PayU confirmation merchant_id mismatch');
+    }
     if (!verifyPayuSign(envelope, payload, this.config.apiKey, this.config.merchantId)) {
       throw new EventSignatureError('PayU confirmation sign is invalid');
     }

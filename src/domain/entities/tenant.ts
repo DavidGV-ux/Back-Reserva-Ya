@@ -65,6 +65,12 @@ export interface TenantConfig {
    */
   bookingMode?: 'exclusive' | 'capacity';
   capacityPerSlot?: number;
+  /** Cifrado en reposo; nunca se devuelve fuera del panel del dueño. */
+  bankAccountEncrypted?: string;
+  bankAccountLast4?: string;
+  bankName?: string;
+  /** Solo en respuestas al dueño autenticado; nunca se persiste. */
+  bankAccount?: string;
 }
 
 export interface Tenant {
