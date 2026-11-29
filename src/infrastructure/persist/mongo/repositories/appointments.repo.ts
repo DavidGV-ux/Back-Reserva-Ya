@@ -176,6 +176,7 @@ export class AppointmentMongoRepository implements AppointmentRepository {
         idempotency_key: appointment.idempotencyKey,
         source: appointment.source,
         payment_reference: appointment.paymentReference,
+        ...(appointment.notes ? { notes: appointment.notes } : {}),
         client_info: {
           ...(appointment.clientInfo.clientId ? { client_id: appointment.clientInfo.clientId } : {}),
           name: appointment.clientInfo.name,

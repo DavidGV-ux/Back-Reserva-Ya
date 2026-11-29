@@ -56,6 +56,7 @@ export class BookingUseCases {
     serviceId: string;
     professionalId: string;
     startTime: string;
+    notes?: string;
     clientInfo: {
       name: string;
       phone?: string;
@@ -192,6 +193,7 @@ export class BookingUseCases {
       source: defaultSource(input.source),
       paymentReference,
       clientInfo,
+      notes: input.notes,
       startTime: new Date(startMs).toISOString(),
       endTime: new Date(endMs).toISOString(),
       status: advanceAmount === 0 ? 'confirmed' : 'pending_payment',

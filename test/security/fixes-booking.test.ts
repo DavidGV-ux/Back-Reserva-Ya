@@ -229,6 +229,22 @@ describe('booking contact validation', () => {
       documentType: 'CC',
     });
   });
+
+  it('acepta detalles opcionales recortados y rechaza más de 1200 caracteres', async () => {
+    const m = httpMocks();
+    const app = appFor(publicRouter(m.services, fakeVerifier()));
+
+    const ok = await request(app)
+      .post(`/api/public/${TENANT_ID}/appointments`)
+      .send(payload({ notes: '  Carrera 10 # 20-30, apto 402  ' }));
+    expect(ok.status).toBe(200);
+    expect(m.createAppointment.mock.calls[0]?.[0].notes).toBe('Carrera 10 # 20-30, apto 402');
+
+    const tooLong = await request(app)
+      .post(`/api/public/${TENANT_ID}/appointments`)
+      .send(payload({ notes: 'x'.repeat(1201) }));
+    expect(tooLong.status).toBe(422);
+  });
 });
 
 describe('RY-APPT-GET-PII', () => {

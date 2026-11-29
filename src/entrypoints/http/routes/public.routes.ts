@@ -14,6 +14,7 @@ const createAppointmentSchema = z.object({
   serviceId: z.string().min(1),
   professionalId: z.string().min(1),
   startTime: z.string().min(1),
+  notes: z.string().trim().max(1200).optional(),
   clientInfo: z.object({
     name: z.string().trim().min(1).max(100).regex(/^[^\d]+$/, 'name must not contain digits'),
     phone: z.string().optional(),
@@ -169,6 +170,7 @@ export function publicRouter(services: AppServices, verifier: KeycloakVerifier):
         serviceId: body.serviceId,
         professionalId: body.professionalId,
         startTime: body.startTime,
+        notes: body.notes,
         clientInfo: {
           clientId,
           name: body.clientInfo.name,
