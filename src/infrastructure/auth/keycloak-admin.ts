@@ -211,7 +211,10 @@ export class KeycloakAdminGateway implements IdentityGateway {
   ): Promise<void> {
     const path = await this.userPath(sub);
     if (!path) throw new Error(`Identity provider user ${sub} not found`);
-    const res = await this.request('PUT', path, input);
+    // El PUT reemplaza la representación: partial-upsert borraría username,
+    // enabled o requiredActions que el panel de perfil no conoce.
+    const current = (await (await this.request('GET', path)).json()) as Record<string, unknown>;
+    const res = await this.request('PUT', path, { ...current, ...input });
     if (!res.ok) {
       throw new Error(`Identity provider user update failed (${res.status})`);
     }

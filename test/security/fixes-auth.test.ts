@@ -514,6 +514,57 @@ describe('RY-EMAIL-VERIFIED-NO-PROOF — emailVerified nunca se deriva de la con
     expect(bodies[0].credentials[0].temporary).toBe(false);
   });
 
+  it('updateUser conserva username, enabled y requiredActions al cambiar correo o nombre', async () => {
+    const updated: any[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        const u = String(url);
+        if (u.includes('/protocol/openid-connect/token')) {
+          return new Response(JSON.stringify({ access_token: 'tok', expires_in: 300 }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (u.endsWith('/users/sub-1')) {
+          if (init?.method === 'GET') {
+            return new Response(
+              JSON.stringify({
+                id: 'sub-1',
+                username: 'ry-1',
+                enabled: true,
+                email: 'old@test.com',
+                firstName: 'Ana',
+                requiredActions: [],
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            );
+          }
+          if (init?.method === 'PUT') {
+            updated.push(JSON.parse(String(init.body)));
+            return new Response('', { status: 200 });
+          }
+        }
+        return new Response('', { status: 404 });
+      }),
+    );
+
+    await gateway().updateUser('sub-1', {
+      email: 'new@test.com',
+      firstName: 'Ana',
+      lastName: 'Perez',
+    });
+
+    expect(updated).toHaveLength(1);
+    expect(updated[0]).toMatchObject({
+      username: 'ry-1',
+      enabled: true,
+      requiredActions: [],
+      email: 'new@test.com',
+      lastName: 'Perez',
+    });
+  });
+
   it('RY-PENDING-PLAINTEXT-PASSWORD · en producción exige REGISTRATION_ENCRYPTION_KEY (fail-closed)', async () => {
     const { encryptSecret } = await import('../../src/shared/crypto');
     const prevEnv = process.env.NODE_ENV;
