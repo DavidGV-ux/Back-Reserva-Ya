@@ -156,6 +156,7 @@ export function appointmentToDomain(doc: Doc): Appointment {
     createdAt: doc.created_at ? dateToIso(doc.created_at) : undefined,
     source: (doc.source as Appointment['source']) ?? 'web',
     paymentReference: doc.payment_reference as string | undefined,
+    notes: typeof doc.notes === 'string' && doc.notes.trim() ? doc.notes : undefined,
     latestPaymentTransactionId: doc.latest_payment_transaction_id
       ? idToStr(doc.latest_payment_transaction_id)
       : undefined,

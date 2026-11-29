@@ -29,13 +29,14 @@ export const versionedPatch = z.object({
       name: z.string().min(1).max(100).refine((v) => !/<[a-z!/]/i.test(v), 'invalid name').optional(),
       title: z.string().max(200).optional(),
       avatarUrl: z.string().optional(),
-      serviceIds: z.array(z.string().min(1)).min(1).optional(),
+      serviceIds: z.array(z.string().min(1)).optional(),
       schedule: z.record(z.string(), z.array(z.object({ start: z.string(), end: z.string() }))).optional(),
       brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
       price: z.number().min(0).optional(),
       durationMinutes: z.number().int().min(1).optional(),
       description: z.string().max(1000).optional(),
       currency: z.enum(['COP', 'USD']).optional(),
+      active: z.boolean().optional(),
     })
     .strict(),
 });

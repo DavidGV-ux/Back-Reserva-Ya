@@ -51,6 +51,7 @@ export interface Appointment {
   createdAt?: string;
   source: AppointmentSource;
   paymentReference?: string;
+  notes?: string;
   latestPaymentTransactionId?: string;
   paidAmount?: number;
   clientInfo: ClientInfo;

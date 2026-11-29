@@ -155,6 +155,8 @@ describe('fixes de seguridad — onboarding, roles, disponibilidad', () => {
     expect(versionedPatch.safeParse({ version: 1, patch: { durationMinutes: -1 } }).success).toBe(false);
     expect(versionedPatch.safeParse({ version: 1, patch: { isAdmin: true } }).success).toBe(false);
     expect(versionedPatch.safeParse({ version: 1, patch: { name: 'Corte', price: 100, durationMinutes: 30, serviceIds: ['svc-own'], currency: 'COP' } }).success).toBe(true);
+    expect(versionedPatch.safeParse({ version: 1, patch: { serviceIds: [] } }).success).toBe(true);
+    expect(versionedPatch.safeParse({ version: 1, patch: { active: false } }).success).toBe(true);
 
     const professional = makeProfessional('prof-1', 'tenant-a', ['svc-own']);
     const updated = vi.fn(async (p: Professional) => p);
@@ -180,6 +182,12 @@ describe('fixes de seguridad — onboarding, roles, disponibilidad', () => {
         patch: { serviceIds: ['svc-own'] },
       }),
     ).resolves.toMatchObject({ id: 'prof-1' });
+    await expect(
+      catalog.updateProfessional({
+        tenantId: 'tenant-a', id: 'prof-1', actor: 'kc-owner', expectedVersion: 1,
+        patch: { serviceIds: [] },
+      }),
+    ).resolves.toMatchObject({ serviceIds: [] });
   });
 
   it('RY-PROF-IDOR: agenda y bloques rechazan professionalId ajeno con 403', async () => {

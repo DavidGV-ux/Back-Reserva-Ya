@@ -200,7 +200,6 @@ export class CatalogUseCases {
       patch.schedule = normalizeWeeklySchedule(patch.schedule);
     }
     if (patch.serviceIds) {
-      if (!patch.serviceIds.length) throw new ValidationError('serviceIds must not be empty');
       for (const sid of new Set(patch.serviceIds)) {
         const svc = await this.repos.services.findById(input.tenantId, sid);
         if (!svc) throw new NotFoundError('Service', sid);
