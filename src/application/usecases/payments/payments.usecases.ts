@@ -239,26 +239,12 @@ export class PaymentsUseCases {
         return { handled: false, reason: 'pending' as const };
       }
 
-      const reference = appointment.paymentReference;
-      if (!reference) return { handled: false, reason: 'unknown_reference' as const };
-
-      const existing = await tx.paymentTransactions.findByInternalReference(input.tenantId, reference);
-      if (!existing || existing.status !== 'pending') return { handled: false, reason: 'pending' as const };
-
-      const remote = await this.gateway.fetchChargeStatus({ internalReference: reference });
-      if (!remote || remote.status === 'pending') return { handled: false, reason: 'pending' as const };
-
-      return this.applyChargeEvent(
-        tx,
-        existing,
+      const reconciled = await this.#reconcileReferences(tx, {
+        tenantId: input.tenantId,
         appointment,
-        {
-          providerTransactionId: remote.providerTransactionId,
-          providerEventId: `reconcile:${reference}:${remote.providerTransactionId}`,
-          status: remote.status,
-        },
-        input.actor ?? 'payment-gateway',
-      );
+        actor: input.actor ?? 'payment-gateway',
+      });
+      return reconciled ?? { handled: false, reason: 'pending' as const };
     });
 
     if (
@@ -281,6 +267,34 @@ export class PaymentsUseCases {
     }
 
     return result;
+  }
+
+  /** El pago completo usa la referencia `-F`; reconciliar solo la del anticipo
+   *  deja cobros aprobados sin contabilizar cuando no llega el webhook. */
+  async #reconcileReferences(
+    tx: TransactionRepositories,
+    input: { tenantId: string; appointment: Appointment; actor: string },
+  ): Promise<PaymentEventResult | null> {
+    const base = input.appointment.paymentReference;
+    if (!base) return null;
+    for (const reference of [base, `${base}-F`]) {
+      const payment = await tx.paymentTransactions.findByInternalReference(input.tenantId, reference);
+      if (!payment || payment.status !== 'pending') continue;
+      const remote = await this.gateway.fetchChargeStatus({ internalReference: reference });
+      if (!remote || remote.status === 'pending') continue;
+      return this.applyChargeEvent(
+        tx,
+        payment,
+        input.appointment,
+        {
+          providerTransactionId: remote.providerTransactionId,
+          providerEventId: `reconcile:${reference}:${remote.providerTransactionId}`,
+          status: remote.status,
+        },
+        input.actor,
+      );
+    }
+    return null;
   }
 
   async expirePendingPayments(input?: { now?: string; maxToProcess?: number }): Promise<ExpiryResult> {
@@ -356,29 +370,19 @@ export class PaymentsUseCases {
             return 'refunded' as const;
           }
 
-          if (payment && payment.status === 'pending') {
-            try {
-              const remote = fresh.paymentReference
-                ? await this.gateway.fetchChargeStatus({ internalReference: fresh.paymentReference })
-                : null;
-              if (remote && remote.status !== 'pending') {
-                reconciledEvent = await this.applyChargeEvent(
-                  tx,
-                  payment,
-                  fresh,
-                  {
-                    providerTransactionId: remote.providerTransactionId,
-                    providerEventId: `reconcile:${fresh.paymentReference}:${remote.providerTransactionId}`,
-                    status: remote.status,
-                  },
-                  'scheduler',
-                );
-                reconciled += 1;
-                return 'reconciled' as const;
-              }
-            } catch {
-              // si el proveedor no responde, se deja expirar bajo el flujo normal
+          try {
+            const paymentEvent = await this.#reconcileReferences(tx, {
+              tenantId: appt.tenantId,
+              appointment: fresh,
+              actor: 'scheduler',
+            });
+            if (paymentEvent) {
+              reconciledEvent = paymentEvent;
+              reconciled += 1;
+              return 'reconciled' as const;
             }
+          } catch {
+            // si el proveedor no responde, se deja expirar bajo el flujo normal
           }
 
           await tx.timeSlots.removeForAppointment(appt.tenantId, fresh.id);

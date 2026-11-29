@@ -59,7 +59,9 @@ export class BookingUseCases {
     clientInfo: {
       name: string;
       phone?: string;
+      phoneCountryCode?: string;
       email?: string;
+      documentType?: string;
       documentId?: string;
       habeasDataConsent: boolean;
       habeasDataConsentAt?: string;

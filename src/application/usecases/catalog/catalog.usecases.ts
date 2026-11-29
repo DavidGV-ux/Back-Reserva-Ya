@@ -6,8 +6,16 @@ import {
   Service,
   WeeklySchedule,
 } from '../../../domain/entities/catalog';
-import { AuditLogRepository, ProfessionalRepository, ServiceRepository } from '../../../domain/ports/repositories';
+import {
+  AuditLogRepository,
+  ProfessionalRepository,
+  ServiceRepository,
+  TenantAssetRepository,
+  TenantLogoAsset,
+  TenantRepository,
+} from '../../../domain/ports/repositories';
 import { hexId, uuid } from '../../../shared/id';
+import { parseLogoDataUrl } from '../tenants/tenants.usecases';
 
 export class CatalogUseCases {
   constructor(
@@ -15,6 +23,8 @@ export class CatalogUseCases {
       services: ServiceRepository;
       professionals: ProfessionalRepository;
       audit: AuditLogRepository;
+      tenants: TenantRepository;
+      tenantAssets: TenantAssetRepository;
     },
   ) {}
 
@@ -209,6 +219,60 @@ export class CatalogUseCases {
       after: saved,
     });
     return saved;
+  }
+
+  /** Misma validación y caché versionada que el logo, pero por profesional. */
+  async uploadProfessionalPhoto(input: {
+    tenantId: string;
+    professionalId: string;
+    actor: string;
+    expectedVersion: number;
+    image: string;
+  }): Promise<Professional> {
+    const professional = await this.repos.professionals.findById(input.tenantId, input.professionalId);
+    if (!professional) throw new NotFoundError('Professional', input.professionalId);
+    const tenant = await this.repos.tenants.findById(input.tenantId);
+    if (!tenant) throw new NotFoundError('Tenant', input.tenantId);
+    const { data, contentType } = parseLogoDataUrl(input.image);
+    const version = Date.now();
+    await this.repos.tenantAssets.savePhoto({
+      tenantId: input.tenantId,
+      professionalId: input.professionalId,
+      data,
+      contentType,
+      version,
+    });
+    return this.repos.professionals.update(
+      {
+        ...professional,
+        avatarUrl: `/public/tenants/${encodeURIComponent(tenant.slug)}/professionals/${encodeURIComponent(input.professionalId)}/photo?v=${version}`,
+      },
+      input.expectedVersion,
+      input.actor,
+    );
+  }
+
+  async removeProfessionalPhoto(input: {
+    tenantId: string;
+    professionalId: string;
+    actor: string;
+    expectedVersion: number;
+  }): Promise<Professional> {
+    const professional = await this.repos.professionals.findById(input.tenantId, input.professionalId);
+    if (!professional) throw new NotFoundError('Professional', input.professionalId);
+    const updated = await this.repos.professionals.update(
+      { ...professional, avatarUrl: undefined },
+      input.expectedVersion,
+      input.actor,
+    );
+    await this.repos.tenantAssets.deletePhoto(input.tenantId, input.professionalId);
+    return updated;
+  }
+
+  async getPublicProfessionalPhoto(slug: string, professionalId: string): Promise<TenantLogoAsset | null> {
+    const tenant = await this.repos.tenants.findBySlug(slug);
+    if (!tenant) return null;
+    return this.repos.tenantAssets.findPhoto(tenant.tenantId, professionalId);
   }
 
   async deleteProfessional(input: {

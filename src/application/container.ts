@@ -106,6 +106,8 @@ export class AppServices {
       services: deps.repos.services,
       professionals: deps.repos.professionals,
       audit: deps.repos.audit,
+      tenants: deps.repos.tenants,
+      tenantAssets: deps.repos.tenantAssets,
     });
     this.availability = new AvailabilityUseCases({
       professionals: deps.repos.professionals,

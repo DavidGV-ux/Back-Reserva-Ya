@@ -165,6 +165,7 @@ export function appointmentToDomain(doc: Doc): Appointment {
       name: String(client.name ?? ''),
       phone: client.phone as string | undefined,
       email: client.email as string | undefined,
+      documentType: client.document_type as string | undefined,
       documentId: client.document_id as string | undefined,
       habeasDataAcceptedAt: client.habeas_data_accepted_at ? dateToIso(client.habeas_data_accepted_at) : '',
       ip: client.ip as string | undefined,

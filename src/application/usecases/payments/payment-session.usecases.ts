@@ -145,6 +145,15 @@ export class PaymentSessionUseCases {
     return { session, appointment };
   }
 
+  /** Valida el token de la sesión sin recrearla: sirve para confirmar el
+   *  cobro apenas el widget devuelve APPROVED, aunque falte el webhook. */
+  verifySession(token: string): { tenantId: string; appointmentId: string; mode: PaymentMode } | null {
+    const payload = this.verify(token);
+    return payload && payload.exp >= Date.now()
+      ? { tenantId: payload.tenantId, appointmentId: payload.appointmentId, mode: payload.mode }
+      : null;
+  }
+
   private sign(input: { tenantId: string; appointmentId: string; mode: PaymentMode; exp: number }): string {
     const payload = Buffer.from(JSON.stringify(input)).toString('base64url');
     const signature = createHmac('sha256', this.config.sessionSecret).update(payload).digest('hex');

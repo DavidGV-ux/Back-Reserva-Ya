@@ -446,7 +446,16 @@ export function rolesRouter(services: AppServices, verifier: KeycloakVerifier): 
     requireTenantHeader,
     requireTenantMembership(services, ['owner']),
     asyncRoute(async (req, res) => {
-      const overview = await services.dashboard.ownerOverview(param(req, 'tenantId'), req.principal!.sub);
+      const day = (key: string): string | undefined => {
+        const raw = req.query[key];
+        return typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : undefined;
+      };
+      const overview = await services.dashboard.ownerOverview(
+        param(req, 'tenantId'),
+        req.principal!.sub,
+        day('from'),
+        day('to'),
+      );
       res.json(overview);
     }),
   );
@@ -628,6 +637,43 @@ export function rolesRouter(services: AppServices, verifier: KeycloakVerifier): 
         },
       });
       res.status(201).json(created);
+    }),
+  );
+
+  router.put(
+    '/owner/:tenantId/professionals/:professionalId/photo',
+    requireAuth(verifier),
+    requireTenantHeader,
+    requireTenantMembership(services, ['owner']),
+    asyncRoute(async (req, res) => {
+      const parsed = brandingLogoSchema.safeParse(req.body);
+      if (!parsed.success) throw new ValidationError('invalid photo payload', { issues: parsed.error.issues });
+      const updated = await services.catalog.uploadProfessionalPhoto({
+        tenantId: param(req, 'tenantId'),
+        professionalId: param(req, 'professionalId'),
+        actor: req.principal!.sub,
+        expectedVersion: parsed.data.version,
+        image: parsed.data.image,
+      });
+      res.json(updated);
+    }),
+  );
+
+  router.delete(
+    '/owner/:tenantId/professionals/:professionalId/photo',
+    requireAuth(verifier),
+    requireTenantHeader,
+    requireTenantMembership(services, ['owner']),
+    asyncRoute(async (req, res) => {
+      const version = Number(req.query.version ?? req.body?.version);
+      if (!Number.isInteger(version) || version < 1) throw new ValidationError('version is required');
+      const updated = await services.catalog.removeProfessionalPhoto({
+        tenantId: param(req, 'tenantId'),
+        professionalId: param(req, 'professionalId'),
+        actor: req.principal!.sub,
+        expectedVersion: version,
+      });
+      res.json(updated);
     }),
   );
 

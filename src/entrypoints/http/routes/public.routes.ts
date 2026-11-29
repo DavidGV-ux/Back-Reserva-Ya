@@ -15,9 +15,11 @@ const createAppointmentSchema = z.object({
   professionalId: z.string().min(1),
   startTime: z.string().min(1),
   clientInfo: z.object({
-    name: z.string().min(1),
+    name: z.string().trim().min(1).max(100).regex(/^[^\d]+$/, 'name must not contain digits'),
     phone: z.string().optional(),
+    phoneCountryCode: z.string().regex(/^\d{1,4}$/).optional(),
     email: z.string().optional(),
+    documentType: z.enum(['CC', 'TI', 'CE', 'PA', 'RC', 'TL', 'PP']).optional(),
     documentId: z.string().optional(),
     habeasDataConsent: z.literal(true),
     habeasDataConsentAt: z.string().optional(),
@@ -63,6 +65,29 @@ export function publicRouter(services: AppServices, verifier: KeycloakVerifier):
         return;
       }
       res.end(Buffer.from(logo.data));
+    }),
+  );
+
+  router.get(
+    '/tenants/:slug/professionals/:professionalId/photo',
+    asyncRoute(async (req, res) => {
+      const photo = await services.catalog.getPublicProfessionalPhoto(
+        param(req, 'slug'),
+        param(req, 'professionalId'),
+      );
+      if (!photo) throw new NotFoundError('ProfessionalPhoto', param(req, 'professionalId'));
+      const etag = `"professional-photo-${photo.tenantId}-${param(req, 'professionalId')}-${photo.version}"`;
+      res.set({
+        'Content-Type': photo.contentType,
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        ETag: etag,
+        'X-Content-Type-Options': 'nosniff',
+      });
+      if (req.headers['if-none-match'] === etag) {
+        res.status(304).end();
+        return;
+      }
+      res.end(photo.data);
     }),
   );
 
@@ -148,7 +173,9 @@ export function publicRouter(services: AppServices, verifier: KeycloakVerifier):
           clientId,
           name: body.clientInfo.name,
           phone: body.clientInfo.phone,
+          phoneCountryCode: body.clientInfo.phoneCountryCode,
           email: body.clientInfo.email,
+          documentType: body.clientInfo.documentType,
           documentId: body.clientInfo.documentId,
           habeasDataConsent: body.clientInfo.habeasDataConsent,
           habeasDataConsentAt: body.clientInfo.habeasDataConsentAt,

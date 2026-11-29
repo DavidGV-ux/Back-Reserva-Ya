@@ -181,6 +181,7 @@ export class AppointmentMongoRepository implements AppointmentRepository {
           name: appointment.clientInfo.name,
           ...(appointment.clientInfo.phone ? { phone: appointment.clientInfo.phone } : {}),
           ...(appointment.clientInfo.email ? { email: appointment.clientInfo.email } : {}),
+          ...(appointment.clientInfo.documentType ? { document_type: appointment.clientInfo.documentType } : {}),
           ...(appointment.clientInfo.documentId ? { document_id: appointment.clientInfo.documentId } : {}),
           habeas_data_accepted_at: isoToDate(appointment.clientInfo.habeasDataAcceptedAt),
           ...(appointment.clientInfo.ip ? { ip: appointment.clientInfo.ip } : {}),

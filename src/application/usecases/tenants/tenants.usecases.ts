@@ -107,7 +107,7 @@ function logoDimensions(data: Buffer, contentType: string): { width: number; hei
   return null;
 }
 
-function parseLogoDataUrl(image: string): { data: Buffer; contentType: string } {
+export function parseLogoDataUrl(image: string): { data: Buffer; contentType: string } {
   if (typeof image !== 'string') {
     throw new ValidationError('logo image is required');
   }

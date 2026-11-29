@@ -32,6 +32,27 @@ export function publicPaymentsRouter(services: AppServices): Router {
     }),
   );
 
+  router.post(
+    '/:tenantId/appointments/:appointmentId/payment-session/confirm',
+    asyncRoute(async (req, res) => {
+      const token = typeof req.body?.session === 'string' ? req.body.session : '';
+      const session = services.paymentSessions.verifySession(token);
+      if (
+        !session ||
+        session.tenantId !== param(req, 'tenantId') ||
+        session.appointmentId !== param(req, 'appointmentId')
+      ) {
+        throw new ValidationError('invalid payment session');
+      }
+      const result = await services.payments.reconcilePayment({
+        tenantId: session.tenantId,
+        appointmentId: session.appointmentId,
+        actor: 'checkout',
+      });
+      res.json(result);
+    }),
+  );
+
   router.get(
     '/:tenantId/appointments/:appointmentId/payment-session',
     asyncRoute(async (req, res) => {

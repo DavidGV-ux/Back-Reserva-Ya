@@ -40,6 +40,10 @@ function logoId(tenantId: string): string {
   return `logo:${tenantId}`;
 }
 
+function photoId(tenantId: string, professionalId: string): string {
+  return `photo:${tenantId}:${professionalId}`;
+}
+
 /**
  * Guarda el logo como BinData en una colección aparte. El documento
  * `tenants` solo conserva la URL versionada, de modo que el catálogo,
@@ -93,5 +97,50 @@ export class TenantAssetMongoRepository implements TenantAssetRepository {
 
   async deleteLogo(tenantId: string): Promise<void> {
     await this.collection.deleteOne({ _id: logoId(tenantId) }, { session: this.session });
+  }
+
+  async findPhoto(tenantId: string, professionalId: string): Promise<TenantLogoAsset | null> {
+    const doc = await this.collection.findOne(
+      { _id: photoId(tenantId, professionalId), kind: 'professional_photo' },
+      { session: this.session },
+    );
+    if (!doc) return null;
+    const data = toBuffer(doc.data);
+    if (!data) return null;
+    return {
+      tenantId,
+      data,
+      contentType: typeof doc.content_type === 'string' ? doc.content_type : 'application/octet-stream',
+      version: Number(doc.version ?? 0),
+      updatedAt: doc.updated_at instanceof Date ? doc.updated_at.toISOString() : String(doc.updated_at ?? ''),
+    };
+  }
+
+  async savePhoto(input: {
+    tenantId: string;
+    professionalId: string;
+    data: Buffer;
+    contentType: string;
+    version: number;
+  }): Promise<void> {
+    await this.collection.updateOne(
+      { _id: photoId(input.tenantId, input.professionalId) },
+      {
+        $set: {
+          tenant_id: input.tenantId,
+          professional_id: input.professionalId,
+          kind: 'professional_photo',
+          data: input.data,
+          content_type: input.contentType,
+          version: input.version,
+          updated_at: new Date(),
+        },
+      },
+      { upsert: true, session: this.session },
+    );
+  }
+
+  async deletePhoto(tenantId: string, professionalId: string): Promise<void> {
+    await this.collection.deleteOne({ _id: photoId(tenantId, professionalId) }, { session: this.session });
   }
 }

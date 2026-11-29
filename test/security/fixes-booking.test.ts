@@ -192,6 +192,45 @@ describe('RY-ANON-CLIENTID', () => {
   });
 });
 
+describe('booking contact validation', () => {
+  const payload = (overrides: Record<string, unknown> = {}) => ({
+    serviceId: 'svc-1',
+    professionalId: 'prof-1',
+    startTime: futureIso(),
+    clientInfo: {
+      name: 'Ana Pérez',
+      phone: '3001112233',
+      phoneCountryCode: '57',
+      documentType: 'CC',
+      documentId: '1234567890',
+      habeasDataConsent: true,
+    },
+    ...overrides,
+  });
+
+  it('rejecta nombres con dígitos y tipos de documento fuera de la lista', async () => {
+    const m = httpMocks();
+    const app = appFor(publicRouter(m.services, fakeVerifier()));
+
+    const badName = await request(app)
+      .post(`/api/public/${TENANT_ID}/appointments`)
+      .send(payload({ clientInfo: { ...payload().clientInfo, name: 'Ana 123' } }));
+    expect(badName.status).toBe(422);
+
+    const badDocument = await request(app)
+      .post(`/api/public/${TENANT_ID}/appointments`)
+      .send(payload({ clientInfo: { ...payload().clientInfo, documentType: 'OTRO' } }));
+    expect(badDocument.status).toBe(422);
+
+    const ok = await request(app).post(`/api/public/${TENANT_ID}/appointments`).send(payload());
+    expect(ok.status).toBe(200);
+    expect(m.createAppointment.mock.calls[0]?.[0].clientInfo).toMatchObject({
+      phoneCountryCode: '57',
+      documentType: 'CC',
+    });
+  });
+});
+
 describe('RY-APPT-GET-PII', () => {
   it('el GET anónimo no expone PII y no reconcilia el pago', async () => {
     const pending = appointmentFixture(OWNER_KC, 'pending_payment', 'pending');

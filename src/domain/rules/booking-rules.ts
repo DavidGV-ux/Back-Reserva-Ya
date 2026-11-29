@@ -46,7 +46,9 @@ export function buildTimezoneIso(start: Date): string {
 export function clientInfoFrom(input: {
   name: string;
   phone?: string;
+  phoneCountryCode?: string;
   email?: string;
+  documentType?: string;
   documentId?: string;
   habeasDataConsent: boolean;
   habeasDataConsentAt?: string;
@@ -57,13 +59,15 @@ export function clientInfoFrom(input: {
   if (!input.habeasDataConsent) {
     throw new Error('HabeasDataRequired: client must accept data processing');
   }
-  const phone = input.phone ? normalizePhoneE164(input.phone) ?? undefined : undefined;
+  const country = String(input.phoneCountryCode ?? '').replace(/\D/g, '') || undefined;
+  const phone = input.phone ? normalizePhoneE164(input.phone, country) ?? undefined : undefined;
   return {
     clientId: input.clientId,
-    name: input.name,
+    name: input.name.trim(),
     phone,
     email: input.email,
-    documentId: input.documentId,
+    documentType: input.documentType,
+    documentId: input.documentId?.trim(),
     habeasDataAcceptedAt: input.habeasDataConsentAt ?? new Date().toISOString(),
     ip: input.ip,
     userAgent: input.userAgent,
