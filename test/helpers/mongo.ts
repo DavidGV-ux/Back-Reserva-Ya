@@ -121,7 +121,8 @@ export async function testDb(options?: TestDbOptions): Promise<TestDb> {
     repos,
     services,
     stop: async () => {
-      await client.close();
+      // El cierre del teardown puede interrumpir operaciones en vuelo de otra suite.
+      await client.close().catch(() => undefined);
       cache.delete(key);
     },
   };
