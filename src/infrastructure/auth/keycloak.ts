@@ -25,9 +25,12 @@ export class KeycloakVerifier {
     try {
       const { payload } = await jwtVerify(token, this.jwks, {
         issuer: this.issuer,
-        ...(this.audience ? { audience: this.audience } : {}),
         algorithms: ['RS256'],
       });
+      // Keycloak emite el client id en `azp`; el `aud` suele ser solo `account`.
+      if (!tokenHasAudience(payload, this.audience)) {
+        throw new UnauthorizedError('Invalid or expired token');
+      }
       this.ready = true;
       const roles = extractRoles(payload);
       return {
@@ -46,6 +49,14 @@ export class KeycloakVerifier {
   isReady(): boolean {
     return this.ready;
   }
+}
+
+/** Acepta el cliente esperado en `aud` o en `azp` (claim estándar de Keycloak). */
+export function tokenHasAudience(payload: JWTPayload, audience?: string): boolean {
+  if (!audience) return true;
+  if (payload.aud === audience) return true;
+  if (Array.isArray(payload.aud) && payload.aud.includes(audience)) return true;
+  return (payload as JWTPayload & { azp?: unknown }).azp === audience;
 }
 
 function extractRoles(payload: JWTPayload): string[] {

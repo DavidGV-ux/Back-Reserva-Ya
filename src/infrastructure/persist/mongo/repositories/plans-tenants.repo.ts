@@ -149,6 +149,8 @@ export class TenantMongoRepository implements TenantRepository {
         brand_color: tenant.brandColor ?? null,
         address: tenant.address,
         phone: tenant.phone,
+        legal_accepted_at: tenant.legalAcceptance?.acceptedAt ?? null,
+        legal_version: tenant.legalAcceptance?.version ?? null,
         settings,
         booking_status: tenant.bookingStatus,
         deleted_at: null,

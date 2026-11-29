@@ -79,6 +79,8 @@ export interface Tenant {
   brandColor?: string;
   address?: string;
   phone?: string;
+  /** Aceptación de políticas exigida al crear el negocio. */
+  legalAcceptance?: { acceptedAt: string; version: string };
   settings: TenantConfig;
   bookingStatus: BookingStatus;
   version: number;
