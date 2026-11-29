@@ -68,18 +68,30 @@ export class DashboardUseCases {
     },
   ) {}
 
+  private dayRange(from?: string, to?: string): { from: string; to: string } {
+    if (!from || !to) {
+      return { from: '1970-01-01T00:00:00.000Z', to: '2100-01-01T00:00:00.000Z' };
+    }
+    if (from > to) throw new ValidationError('from must be before or equal to to');
+    const start = parseDayKey(from, 'from');
+    const end = parseDayKey(to, 'to');
+    return {
+      from: new Date(Date.UTC(start.year, start.month - 1, start.day)).toISOString(),
+      to: new Date(Date.UTC(end.year, end.month - 1, end.day + 1)).toISOString(),
+    };
+  }
+
   /** Reporte global de liquidaciones: una fila por negocio con motivos de exclusión. */
-  async platformSettlements(): Promise<SettlementRow[]> {
+  async platformSettlements(from?: string, to?: string): Promise<SettlementRow[]> {
     const tenants = await this.repos.tenants.list(true);
+    const range = this.dayRange(from, to);
+    const fromIso = from && to ? range.from : undefined;
+    const toIso = from && to ? range.to : undefined;
     const data = await Promise.all(
       tenants.map(async (tenant) => ({
         tenant,
-        appointments: await this.repos.appointments.listByTenant(tenant.tenantId),
-        movements: await this.repos.ledger.findByTenantRange(
-          tenant.tenantId,
-          '1970-01-01T00:00:00.000Z',
-          '2100-01-01T00:00:00.000Z',
-        ),
+        appointments: await this.repos.appointments.listByTenant(tenant.tenantId, fromIso, toIso),
+        movements: await this.repos.ledger.findByTenantRange(tenant.tenantId, range.from, range.to),
       })),
     );
     return buildSettlements({
@@ -87,6 +99,21 @@ export class DashboardUseCases {
       appointments: data.flatMap((d) => d.appointments),
       movements: data.flatMap((d) => d.movements),
     });
+  }
+
+  /** Movimientos contables de un negocio, con el mismo rango de días del panel admin. */
+  async adminTenantTransactions(
+    tenantId: string,
+    from?: string,
+    to?: string,
+  ): Promise<{ tenant: Tenant; rows: LedgerEntry[] }> {
+    const tenant = await this.repos.tenants.findById(tenantId);
+    if (!tenant) throw new NotFoundError('Tenant', tenantId);
+    const range = this.dayRange(from, to);
+    return {
+      tenant,
+      rows: await this.repos.ledger.findByTenantRange(tenantId, range.from, range.to),
+    };
   }
 
   /**
