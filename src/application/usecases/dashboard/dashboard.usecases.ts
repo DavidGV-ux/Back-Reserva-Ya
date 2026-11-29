@@ -113,7 +113,12 @@ export class DashboardUseCases {
     return advanceAmount;
   }
 
-  async ownerOverview(tenantId: string, requestorKeycloakId: string): Promise<OwnerOverview> {
+  async ownerOverview(
+    tenantId: string,
+    requestorKeycloakId: string,
+    from?: string,
+    to?: string,
+  ): Promise<OwnerOverview> {
     const tenant = await this.repos.tenants.findById(tenantId);
     if (!tenant) throw new NotFoundError('Tenant', tenantId);
 
@@ -123,7 +128,19 @@ export class DashboardUseCases {
     const todayEndMs = todayMs + 86_400_000;
     const windowEnd = addDaysUtc(tenant.timezone, today, 30).ms;
 
-    const [upcoming, todayAppointments, allCount, movements] = await Promise.all([
+    let movements: LedgerEntry[];
+    if (from && to) {
+      const start = parseDayKey(from, 'from');
+      const end = parseDayKey(to, 'to');
+      if (from > to) throw new ValidationError('from must be before or equal to to');
+      const startIso = new Date(utcLocalStartMs(tenant.timezone, start.year, start.month, start.day)).toISOString();
+      const endIso = new Date(addDaysUtc(tenant.timezone, end, 1).ms).toISOString();
+      movements = await this.repos.ledger.findByTenantRange(tenantId, startIso, endIso);
+    } else {
+      movements = await this.repos.ledger.findByTenant(tenantId, 50);
+    }
+
+    const [upcoming, todayAppointments, allCount] = await Promise.all([
       this.repos.appointments.findUpcomingByTenant(tenantId, now.toISOString(), new Date(windowEnd).toISOString()),
       this.repos.appointments.findUpcomingByTenant(
         tenantId,
@@ -131,7 +148,6 @@ export class DashboardUseCases {
         new Date(todayEndMs).toISOString(),
       ),
       this.repos.appointments.countByTenant(tenantId, new Date(now.getTime() - 90 * 86_400_000).toISOString()),
-      this.repos.ledger.findByTenant(tenantId, 50),
     ]);
 
     const ownerUser = (await this.repos.tenantUsers.findByKeycloakAndTenant(tenantId, requestorKeycloakId)).find(
@@ -231,8 +247,15 @@ export class DashboardUseCases {
     const tenant = await this.repos.tenants.findById(input.tenantId);
     if (!tenant) throw new NotFoundError('Tenant', input.tenantId);
 
-    const from = input.from ?? new Date(Date.now() - 30 * 86_400_000).toISOString();
-    const to = input.to ?? new Date(Date.now() + 60 * 86_400_000).toISOString();
+    const startDay = input.from && DAY_KEY_RE.test(input.from) ? parseDayKey(input.from, 'from') : undefined;
+    const endDay = input.to && DAY_KEY_RE.test(input.to) ? parseDayKey(input.to, 'to') : undefined;
+    const from = startDay
+      ? new Date(utcLocalStartMs(tenant.timezone, startDay.year, startDay.month, startDay.day)).toISOString()
+      : input.from ?? new Date(Date.now() - 30 * 86_400_000).toISOString();
+    // $lt es exclusivo: el día elegido debe incluirse completo en la zona del negocio.
+    const to = endDay
+      ? new Date(addDaysUtc(tenant.timezone, endDay, 1).ms).toISOString()
+      : input.to ?? new Date(Date.now() + 60 * 86_400_000).toISOString();
     const appointments = await this.repos.appointments.listByTenant(input.tenantId, from, to);
 
     const advancePct = tenant.settings.advancePaymentPercentage;

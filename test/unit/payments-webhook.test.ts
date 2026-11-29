@@ -188,4 +188,81 @@ describe('PaymentsUseCases.processWebhook', () => {
     expect(result.handled).toBe(false);
     expect(result.reason).toBe('unknown_reference');
   });
+
+  it('reconciles an approved full charge even when only the advance reference is pending', async () => {
+    const appointment = pendingAppointment('tenant-A');
+    const advance = pendingPayment('tenant-A');
+    const full: PaymentTransaction = {
+      ...advance,
+      id: 'ptx-full',
+      internalReference: 'RSV-UNIQUE-F',
+      amount: appointment.serviceSnapshot.price,
+    };
+    const byReference = new Map([[advance.internalReference, advance], [full.internalReference, full]]);
+    const paymentTransactions = {
+      findByInternalReference: vi.fn(async (_tenant: string | undefined, ref: string) => byReference.get(ref) ?? null),
+      updateStatus: vi.fn(async (_t: string, id: string, _v: number, status: string) => ({
+        ...(id === full.id ? full : advance),
+        status,
+        providerEventId: `reconcile:${id}`,
+        version: 2,
+      })) as PaymentTransaction,
+      findByProviderEvent: vi.fn(),
+      create: vi.fn(),
+    };
+    const appointments = {
+      findById: vi.fn().mockResolvedValue(appointment),
+      updateStatus: vi.fn(async (_t: string, _id: string, _v: number, patch: Partial<Appointment>) => ({
+        ...appointment,
+        ...patch,
+        version: appointment.version + 1,
+      })) as Promise<Appointment>,
+    };
+    const fakeTx = {
+      paymentTransactions,
+      appointments,
+      ledger: { create: vi.fn() },
+      timeSlots: { removeForAppointment: vi.fn() },
+    } as unknown as TransactionRepositories;
+    const uow = {
+      withTransaction: vi.fn(async <R>(fn: (tx: TransactionRepositories) => Promise<R>) => fn(fakeTx)),
+    } as unknown as UnitOfWork;
+    const gateway = {
+      name: 'wompi',
+      fetchChargeStatus: vi.fn(async ({ internalReference }: { internalReference: string }) =>
+        internalReference === full.internalReference
+          ? {
+              providerTransactionId: 'wtx-full',
+              status: 'approved' as const,
+              amount: full.amount,
+              currency: 'COP',
+            }
+          : null,
+      ),
+    } as unknown as PaymentGatewayProvider;
+
+    const uc = new PaymentsUseCases(uow, gateway, {
+      appointments: appointments as never,
+      tenants: { findById: vi.fn(), findBySlug: vi.fn() },
+      paymentTransactions: paymentTransactions as never,
+    });
+
+    const result = await uc.reconcilePayment({
+      tenantId: 'tenant-A',
+      appointmentId: appointment.id,
+      actor: 'checkout',
+    });
+
+    expect(result.handled).toBe(true);
+    expect(result.appointment?.status).toBe('confirmed');
+    expect(result.appointment?.paymentStatus).toBe('approved');
+    expect(gateway.fetchChargeStatus).toHaveBeenCalledWith({ internalReference: full.internalReference });
+    expect(paymentTransactions.updateStatus).toHaveBeenCalledWith(
+      'tenant-A',
+      full.id,
+      full.version,
+      'approved',
+      expect.objectContaining({ providerEventId: `reconcile:${full.internalReference}:wtx-full`, actor: 'checkout' }),
+    );
+  });
 });
