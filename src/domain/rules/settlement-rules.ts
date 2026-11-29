@@ -41,7 +41,7 @@ function reasonForAppointment(appointment: Appointment): SettlementReason {
   return REASON_BY_STATUS[appointment.status] ?? 'pending_completion';
 }
 
-/** Totales a liquidar por negocio. Solo cuentan citas completadas y asientos contabilizados. */
+/** Totales a liquidar por negocio. Cuentan pagos aprobados de citas completadas o confirmadas, con asiento contabilizado. */
 export function buildSettlements(input: {
   tenants: Tenant[];
   appointments: Appointment[];
@@ -70,16 +70,26 @@ export function buildSettlements(input: {
       const completedIds = new Set(
         appointments.filter((a) => a.status === 'completed').map((a) => a.id),
       );
-      for (const appointment of appointments) {
-        if (!completedIds.has(appointment.id)) reasons.add(reasonForAppointment(appointment));
-      }
+      const payableIds = new Set(
+        appointments
+          .filter(
+            (a) =>
+              a.status === 'completed' ||
+              (a.status === 'confirmed' && a.paymentStatus === 'approved'),
+          )
+          .map((a) => a.id),
+      );
 
       const posted = movements.filter((m) => m.status === 'posted');
       const incomeEntries = posted.filter(
-        (m) => isIncomeEntry(m) && completedIds.has(m.appointmentId ?? ''),
+        (m) => isIncomeEntry(m) && payableIds.has(m.appointmentId ?? ''),
       );
+      const paidIds = new Set(incomeEntries.map((m) => m.appointmentId ?? ''));
+      for (const appointment of appointments) {
+        if (!paidIds.has(appointment.id)) reasons.add(reasonForAppointment(appointment));
+      }
       for (const movement of posted.filter(isIncomeEntry)) {
-        if (!completedIds.has(movement.appointmentId ?? '')) reasons.add('unlinked_payment');
+        if (!payableIds.has(movement.appointmentId ?? '')) reasons.add('unlinked_payment');
       }
       const refunds = money(
         posted.filter(isRefundEntry).reduce((sum, entry) => sum + entry.amount, 0),
