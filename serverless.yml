@@ -10,6 +10,8 @@ provider:
   stage: prod
   environment:
     NODE_ENV: production
+    # serverless-http codifica la respuesta como base64 solo para estos tipos; sin esto el logo WebP se corrompe.
+    BINARY_CONTENT_TYPES: 'image/*'
     MONGODB_URI: ${env:MONGODB_URI}
     OIDC_ISSUER: ${env:OIDC_ISSUER}
     OIDC_CLIENT_ID: ${env:OIDC_CLIENT_ID}
