@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Request, Router } from 'express';
 import { AppServices } from '../../../application/container';
 import { ValidationError } from '../../../shared/errors';
 import { asyncRoute } from '../middleware/errors';
@@ -7,6 +7,12 @@ import { KeycloakVerifier } from '../../../infrastructure/auth/keycloak';
 import { z } from 'zod';
 import { TENANT_CATEGORIES } from '../../../domain/entities';
 import { SETTLEMENT_REASON_LABELS, SettlementRow } from '../../../domain/rules/settlement-rules';
+import { param } from './params';
+
+function dayQuery(req: Request, key: string): string | undefined {
+  const value = req.query[key];
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
+}
 
 function csvCell(value: string | number): string {
   return `"${String(value).replace(/"/g, '""')}"`;
@@ -80,16 +86,24 @@ export function adminRouter(services: AppServices, verifier: KeycloakVerifier): 
       const rows = await services.tenants.listTenants({
         as: { keycloakUserId: req.principal!.sub, isPlatformAdmin: true },
       });
-      res.json(
-        rows.map((r) => ({
-          slug: r.tenant.slug,
-          name: r.tenant.name,
-          country: r.country,
-          plan: r.plan.name,
-          commission: r.plan.commissionRate,
-          status: r.status === 'active' ? 'active' : 'suspended',
-        })),
+      const tenants = await Promise.all(
+        rows.map(async (r) => {
+          const settings = await services.tenants.getOwnerSettings(r.tenant.tenantId);
+          return {
+            tenantId: r.tenant.tenantId,
+            slug: r.tenant.slug,
+            name: r.tenant.name,
+            country: r.country,
+            plan: r.plan.name,
+            commission: r.plan.commissionRate,
+            status: r.status === 'active' ? 'active' : 'suspended',
+            bankName: settings.settings.bankName ?? null,
+            bankAccount: settings.settings.bankAccount ?? null,
+            bankAccountLast4: settings.settings.bankAccountLast4 ?? null,
+          };
+        }),
       );
+      res.json(tenants);
     }),
   );
 
@@ -97,8 +111,10 @@ export function adminRouter(services: AppServices, verifier: KeycloakVerifier): 
     '/settlements',
     requireAuth(verifier),
     requirePlatformAdmin(services),
-    asyncRoute(async (_req, res) => {
-      res.json(await services.dashboard.platformSettlements());
+    asyncRoute(async (req, res) => {
+      const from = dayQuery(req, 'from');
+      const to = dayQuery(req, 'to');
+      res.json(await services.dashboard.platformSettlements(from, to));
     }),
   );
 
@@ -106,11 +122,26 @@ export function adminRouter(services: AppServices, verifier: KeycloakVerifier): 
     '/settlements.csv',
     requireAuth(verifier),
     requirePlatformAdmin(services),
-    asyncRoute(async (_req, res) => {
-      const rows = await services.dashboard.platformSettlements();
+    asyncRoute(async (req, res) => {
+      const from = dayQuery(req, 'from');
+      const to = dayQuery(req, 'to');
+      const rows = await services.dashboard.platformSettlements(from, to);
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', 'attachment; filename="reserwaya-liquidaciones.csv"');
       res.send(`\uFEFF${settlementCsv(rows)}`);
+    }),
+  );
+
+  router.get(
+    '/tenants/:tenantId/transactions',
+    requireAuth(verifier),
+    requirePlatformAdmin(services),
+    asyncRoute(async (req, res) => {
+      const from = dayQuery(req, 'from');
+      const to = dayQuery(req, 'to');
+      res.json(
+        await services.dashboard.adminTenantTransactions(param(req, 'tenantId'), from, to),
+      );
     }),
   );
 
