@@ -6,6 +6,41 @@ import { requireAuth, requirePlatformAdmin } from '../middleware/auth';
 import { KeycloakVerifier } from '../../../infrastructure/auth/keycloak';
 import { z } from 'zod';
 import { TENANT_CATEGORIES } from '../../../domain/entities';
+import { SETTLEMENT_REASON_LABELS, SettlementRow } from '../../../domain/rules/settlement-rules';
+
+function csvCell(value: string | number): string {
+  return `"${String(value).replace(/"/g, '""')}"`;
+}
+
+function settlementCsv(rows: SettlementRow[]): string {
+  const header = [
+    'Negocio',
+    'Identificador',
+    'Moneda',
+    'Citas completadas',
+    'Transacciones aprobadas',
+    'Ingresos',
+    'Reembolsos',
+    'Total a enviar',
+    'Motivo de no concreción',
+  ];
+  const lines = rows.map((row) =>
+    [
+      row.name,
+      row.slug,
+      row.currency,
+      row.completedAppointments,
+      row.approvedTransactions,
+      row.income,
+      row.refunds,
+      row.net,
+      row.reasons.map((reason) => SETTLEMENT_REASON_LABELS[reason]).join('; '),
+    ]
+      .map(csvCell)
+      .join(','),
+  );
+  return [header.map(csvCell).join(','), ...lines].join('\r\n');
+}
 
 export const createTenantSchema = z.object({
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'kebab-case required'),
@@ -55,6 +90,27 @@ export function adminRouter(services: AppServices, verifier: KeycloakVerifier): 
           status: r.status === 'active' ? 'active' : 'suspended',
         })),
       );
+    }),
+  );
+
+  router.get(
+    '/settlements',
+    requireAuth(verifier),
+    requirePlatformAdmin(services),
+    asyncRoute(async (_req, res) => {
+      res.json(await services.dashboard.platformSettlements());
+    }),
+  );
+
+  router.get(
+    '/settlements.csv',
+    requireAuth(verifier),
+    requirePlatformAdmin(services),
+    asyncRoute(async (_req, res) => {
+      const rows = await services.dashboard.platformSettlements();
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="reserwaya-liquidaciones.csv"');
+      res.send(`\uFEFF${settlementCsv(rows)}`);
     }),
   );
 

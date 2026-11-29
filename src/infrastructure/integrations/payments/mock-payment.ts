@@ -21,6 +21,12 @@ export const demoEventSchema = z.object({
   amount: z.number().positive(),
   currency: z.enum(['COP', 'USD']),
   tenantId: z.string().optional(),
+  transactionId: z.string().optional(),
+});
+
+export const mockWebhookEventSchema = z.object({
+  type: z.enum(['payment.charge.approved', 'payment.charge.declined', 'payment.refund.approved']),
+  data: demoEventSchema,
 });
 
 export type DemoPaymentAction = 'approve' | 'decline' | 'refund';
@@ -105,10 +111,11 @@ export class MockPaymentGateway implements PaymentGatewayProvider {
     metadata?: Record<string, unknown>;
   }> {
     const envelope = unwrapEnvelope(event);
-    const evt = envelope?.body as MockPaymentEvent | undefined;
-    if (!evt?.type || !evt.data) {
+    const parsed = mockWebhookEventSchema.safeParse(envelope?.body);
+    if (!parsed.success) {
       throw new Error('Unsupported payment event payload');
     }
+    const evt = parsed.data;
     const approved = evt.type === 'payment.charge.approved' || evt.type === 'payment.refund.approved';
     const operation: PaymentTransaction['operation'] =
       evt.type === 'payment.refund.approved' ? 'refund' : 'charge';

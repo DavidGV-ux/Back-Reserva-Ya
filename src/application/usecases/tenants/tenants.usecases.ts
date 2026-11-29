@@ -11,6 +11,7 @@ import {
 } from '../../../domain/ports/repositories';
 import { hexId, uuid } from '../../../shared/id';
 import { ForbiddenError } from '../../../shared/errors';
+import { decryptBankAccount, encryptBankAccount } from '../../../shared/crypto';
 
 export interface AdminIdentity {
   keycloakUserId: string;
@@ -189,7 +190,26 @@ export class TenantsUseCases {
 
   /** Datos de personalización del negocio (logo + color de marca). */
   async getBranding(tenantId: string): Promise<Tenant> {
-    return this.getTenantForBranding(tenantId);
+    return this.revealBankAccount(await this.getTenantForBranding(tenantId));
+  }
+
+  async getOwnerSettings(tenantId: string): Promise<{
+    tenantId: string;
+    version: number;
+    settings: Tenant['settings'];
+  }> {
+    const tenant = this.revealBankAccount(await this.getTenantForBranding(tenantId));
+    return { tenantId: tenant.tenantId, version: tenant.version, settings: tenant.settings };
+  }
+
+  private revealBankAccount(tenant: Tenant): Tenant {
+    const encrypted = tenant.settings.bankAccountEncrypted;
+    if (!encrypted) return tenant;
+    const { bankAccountEncrypted: _encrypted, ...settings } = tenant.settings;
+    return {
+      ...tenant,
+      settings: { ...settings, bankAccount: decryptBankAccount(encrypted) },
+    };
   }
 
   /**
@@ -226,6 +246,8 @@ export class TenantsUseCases {
     reminderHours?: number;
     preferredNotificationChannel?: Tenant['settings']['preferredNotificationChannel'];
     whatsappPhoneNumberId?: string;
+    bankName?: string;
+    bankAccount?: string;
   }): Promise<Tenant> {
     if (input.version !== undefined && (!Number.isInteger(input.version) || input.version < 1)) {
       throw new ValidationError('version must be a positive integer');
@@ -244,6 +266,15 @@ export class TenantsUseCases {
     ) {
       throw new ValidationError('preferredNotificationChannel must be whatsapp, email or sms');
     }
+    if (input.bankAccount !== undefined) {
+      const digits = input.bankAccount.replace(/\D/g, '');
+      if (digits.length < 4 || !/^\d[\d\s-]*$/.test(input.bankAccount)) {
+        throw new ValidationError('invalid bank account');
+      }
+      if (!input.bankName?.trim()) {
+        throw new ValidationError('bankName is required with bankAccount');
+      }
+    }
 
     const tenant = await this.getTenantForBranding(input.tenantId);
     const before = { ...tenant.settings };
@@ -256,6 +287,13 @@ export class TenantsUseCases {
         : {}),
       ...(input.whatsappPhoneNumberId !== undefined
         ? { whatsappPhoneNumberId: input.whatsappPhoneNumberId }
+        : {}),
+      ...(input.bankName !== undefined ? { bankName: input.bankName.trim() } : {}),
+      ...(input.bankAccount !== undefined
+        ? {
+            bankAccountEncrypted: encryptBankAccount(input.bankAccount.trim()),
+            bankAccountLast4: input.bankAccount.replace(/\D/g, '').slice(-4),
+          }
         : {}),
     };
 
@@ -270,7 +308,7 @@ export class TenantsUseCases {
       before,
       after: updated.settings,
     });
-    return updated;
+    return this.revealBankAccount(updated);
   }
 
   /**
@@ -327,9 +365,6 @@ export class TenantsUseCases {
     keycloakUserId: string;
     roles: Array<'owner' | 'professional' | 'client'>;
   }): Promise<void> {
-    const admin = await this.repos.platformUsers.findByKeycloakUserId(input.keycloakUserId);
-    if (admin && admin.role === 'admin' && admin.status === 'active') return;
-
     const memberships = await this.repos.tenantUsers.findByKeycloakAndTenant(
       input.tenantId,
       input.keycloakUserId,

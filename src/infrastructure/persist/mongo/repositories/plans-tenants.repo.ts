@@ -123,6 +123,9 @@ export class TenantMongoRepository implements TenantRepository {
       ...(settings.capacityPerSlot
         ? { capacity_per_slot: bsonInt(settings.capacityPerSlot) }
         : {}),
+      ...(settings.bankAccountEncrypted ? { bank_account_encrypted: settings.bankAccountEncrypted } : {}),
+      ...(settings.bankAccountLast4 ? { bank_account_last4: settings.bankAccountLast4 } : {}),
+      ...(settings.bankName ? { bank_name: settings.bankName } : {}),
     };
   }
 

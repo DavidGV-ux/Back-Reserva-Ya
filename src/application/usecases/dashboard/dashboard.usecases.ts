@@ -11,6 +11,7 @@ import {
 } from '../../../domain/ports/repositories';
 import { addDaysUtc, todayUtcParts, utcLocalStartMs } from '../../../shared/timezone';
 import { buildOwnerReport, dayRange, OwnerReport } from '../../../domain/rules/report-rules';
+import { buildSettlements, SettlementRow } from '../../../domain/rules/settlement-rules';
 
 const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const MAX_REPORT_DAYS = 366;
@@ -66,6 +67,27 @@ export class DashboardUseCases {
       paymentTransactions: PaymentTransactionRepository;
     },
   ) {}
+
+  /** Reporte global de liquidaciones: una fila por negocio con motivos de exclusión. */
+  async platformSettlements(): Promise<SettlementRow[]> {
+    const tenants = await this.repos.tenants.list(true);
+    const data = await Promise.all(
+      tenants.map(async (tenant) => ({
+        tenant,
+        appointments: await this.repos.appointments.listByTenant(tenant.tenantId),
+        movements: await this.repos.ledger.findByTenantRange(
+          tenant.tenantId,
+          '1970-01-01T00:00:00.000Z',
+          '2100-01-01T00:00:00.000Z',
+        ),
+      })),
+    );
+    return buildSettlements({
+      tenants: data.map((d) => d.tenant),
+      appointments: data.flatMap((d) => d.appointments),
+      movements: data.flatMap((d) => d.movements),
+    });
+  }
 
   /**
    * Monto realmente pagado por el cliente. En citas creadas antes de que se

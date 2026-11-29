@@ -8,8 +8,15 @@ function required(name: string, fallback?: string): string {
   return value;
 }
 
+const nodeEnv = process.env.NODE_ENV ?? 'development';
+export const isProduction = nodeEnv === 'production';
+
+if (isProduction && process.env.PAYMENT_PROVIDER === 'mock') {
+  throw new Error('PAYMENT_PROVIDER=mock is not allowed in production');
+}
+
 export const env = {
-  nodeEnv: process.env.NODE_ENV ?? 'development',
+  nodeEnv,
   port: Number(process.env.PORT ?? 3000),
   mongodbUri: required('MONGODB_URI', 'mongodb://localhost:27017/reservaya'),
   oidcIssuer: required('OIDC_ISSUER', 'http://localhost:8080/realms/reserwaya'),
@@ -45,7 +52,10 @@ export const env = {
   payuAccountId: process.env.PAYU_ACCOUNT_ID ?? '',
   payuBaseUrl: process.env.PAYU_BASE_URL ?? 'https://api.payulatam.com',
   frontBaseUrl: required('FRONT_BASE_URL', 'http://localhost:4200'),
-  paymentSessionSecret: required('PAYMENT_SESSION_SECRET', 'dev-reservaya-payment-session-secret'),
+  paymentSessionSecret: required(
+    'PAYMENT_SESSION_SECRET',
+    isProduction ? undefined : 'dev-reservaya-payment-session-secret',
+  ),
   r2AccountId: process.env.R2_ACCOUNT_ID ?? '',
   r2AccessKeyId: process.env.R2_ACCESS_KEY_ID ?? '',
   r2SecretAccessKey: process.env.R2_SECRET_ACCESS_KEY ?? '',
@@ -56,6 +66,5 @@ export const env = {
   seedProfessionalKeycloakId: process.env.SEED_PROFESSIONAL_KEYCLOAK_ID ?? '',
 } as const;
 
-export const isProduction = env.nodeEnv === 'production';
 
 export const identityRealm = new URL(env.oidcIssuer).pathname.replace(/^\/realms\//, '') || 'reserwaya';

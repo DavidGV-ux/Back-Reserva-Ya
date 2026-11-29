@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
 import { AppServices } from '../../../application/container';
 import { ForbiddenError, ValidationError } from '../../../shared/errors';
@@ -19,7 +20,9 @@ export function whatsappRouter(services: AppServices, verifier: KeycloakVerifier
     const sent =
       (typeof header === 'string' ? header : undefined) ??
       (typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7) : undefined);
-    if (!secret || !sent || sent !== secret) {
+    const a = Buffer.from(sent ?? '');
+    const b = Buffer.from(secret ?? '');
+    if (!secret || a.length !== b.length || !timingSafeEqual(a, b)) {
       throw new ForbiddenError('invalid whatsapp bot secret');
     }
   };

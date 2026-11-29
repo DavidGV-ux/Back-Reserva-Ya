@@ -45,6 +45,9 @@ function settingsFromDoc(doc: Doc): Tenant['settings'] {
       ? s.booking_mode
       : undefined,
     capacityPerSlot: s.capacity_per_slot == null ? undefined : intToNumber(s.capacity_per_slot),
+    bankAccountEncrypted: s.bank_account_encrypted as string | undefined,
+    bankAccountLast4: s.bank_account_last4 as string | undefined,
+    bankName: s.bank_name as string | undefined,
   };
 }
 

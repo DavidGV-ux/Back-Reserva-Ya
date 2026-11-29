@@ -40,8 +40,19 @@ export const versionedPatch = z.object({
     .strict(),
 });
 
+export const professionalName = z
+  .string()
+  .trim()
+  .min(2)
+  .max(100)
+  .regex(/^[^\d]+$/, 'name must not contain digits');
+
+const professionalPatchSchema = versionedPatch.extend({
+  patch: versionedPatch.shape.patch.extend({ name: professionalName.optional() }),
+});
+
 const professionalSchema = z.object({
-  name: z.string().min(1),
+  name: professionalName,
   title: z.string().optional(),
   avatarUrl: z.string().optional(),
   serviceIds: z.array(z.string().min(1)).min(1),
@@ -57,7 +68,7 @@ const blockSchema = z.object({
 });
 
 const inviteProfessionalSchema = z.object({
-  name: z.string().min(1),
+  name: professionalName,
   title: z.string().optional(),
   avatarUrl: z.string().optional(),
   email: z.string().email(),
@@ -111,15 +122,28 @@ export const ownerSettingsSchema = z
     reminderHours: z.number().int().min(1).max(72).optional(),
     preferredNotificationChannel: z.enum(['whatsapp', 'email', 'sms']).optional(),
     whatsappPhoneNumberId: z.string().trim().min(1).max(64).optional(),
+    bankName: z.string().trim().min(1).max(80).optional(),
+    bankAccount: z
+      .string()
+      .trim()
+      .min(4)
+      .max(34)
+      .regex(/^\d[\d\s-]*$/, 'invalid bank account')
+      .optional(),
   })
   .strict()
   .refine(
     (d) =>
       d.reminderHours !== undefined ||
       d.preferredNotificationChannel !== undefined ||
-      d.whatsappPhoneNumberId !== undefined,
+      d.whatsappPhoneNumberId !== undefined ||
+      d.bankName !== undefined ||
+      d.bankAccount !== undefined,
     { message: 'at least one setting field must be provided' },
-  );
+  )
+  .refine((d) => !d.bankAccount || !!d.bankName, {
+    message: 'bankName is required with bankAccount',
+  });
 
 export function rolesRouter(services: AppServices, verifier: KeycloakVerifier): Router {
   const router = Router();
@@ -388,12 +412,7 @@ export function rolesRouter(services: AppServices, verifier: KeycloakVerifier): 
     requireTenantHeader,
     requireTenantMembership(services, ['owner']),
     asyncRoute(async (req, res) => {
-      const tenant = await services.tenants.getBranding(param(req, 'tenantId'));
-      res.json({
-        tenantId: tenant.tenantId,
-        version: tenant.version,
-        settings: tenant.settings,
-      });
+      res.json(await services.tenants.getOwnerSettings(param(req, 'tenantId')));
     }),
   );
 
@@ -414,6 +433,8 @@ export function rolesRouter(services: AppServices, verifier: KeycloakVerifier): 
         reminderHours: parsed.data.reminderHours,
         preferredNotificationChannel: parsed.data.preferredNotificationChannel,
         whatsappPhoneNumberId: parsed.data.whatsappPhoneNumberId,
+        bankName: parsed.data.bankName,
+        bankAccount: parsed.data.bankAccount,
       });
       res.json(tenant);
     }),
@@ -616,7 +637,7 @@ export function rolesRouter(services: AppServices, verifier: KeycloakVerifier): 
     requireTenantHeader,
     requireTenantMembership(services, ['owner']),
     asyncRoute(async (req, res) => {
-      const parsed = versionedPatch.safeParse(req.body);
+      const parsed = professionalPatchSchema.safeParse(req.body);
       if (!parsed.success) throw new ValidationError('invalid patch', { issues: parsed.error.issues });
       const professional = await services.catalog.updateProfessional({
         tenantId: param(req, 'tenantId'),

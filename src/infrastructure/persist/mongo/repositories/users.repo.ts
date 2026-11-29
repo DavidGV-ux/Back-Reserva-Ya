@@ -85,11 +85,11 @@ export class PlatformUserMongoRepository implements PlatformUserRepository {
 
   async findByKeycloakUserId(keycloakUserId: string): Promise<PlatformUser | null> {
     const doc = await this.collection.findOne({ keycloak_user_id: keycloakUserId }, { session: this.session });
-    if (!doc) return null;
+    if (!doc || doc.role !== 'admin' || doc.status === 'revoked') return null;
     return {
       keycloakUserId: String(doc.keycloak_user_id),
       role: 'admin',
-      status: (doc.status as PlatformUser['status']) ?? 'active',
+      status: 'active',
       syncedAt: new Date(doc.synced_at).toISOString(),
     };
   }
