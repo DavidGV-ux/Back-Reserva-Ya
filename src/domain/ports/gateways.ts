@@ -111,6 +111,7 @@ export interface IdentityGateway {
     enabled?: boolean;
   }): Promise<{ sub: string }>;
   setEnabled(sub: string, enabled: boolean): Promise<void>;
+  updateUser(sub: string, input: { email?: string; firstName?: string; lastName?: string }): Promise<void>;
   deleteUser(sub: string): Promise<void>;
   findByEmail(email: string): Promise<IdentityUser | null>;
   findBySub(sub: string): Promise<IdentityUser | null>;

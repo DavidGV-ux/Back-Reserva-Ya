@@ -205,6 +205,18 @@ export class KeycloakAdminGateway implements IdentityGateway {
     }
   }
 
+  async updateUser(
+    sub: string,
+    input: { email?: string; firstName?: string; lastName?: string },
+  ): Promise<void> {
+    const path = await this.userPath(sub);
+    if (!path) throw new Error(`Identity provider user ${sub} not found`);
+    const res = await this.request('PUT', path, input);
+    if (!res.ok) {
+      throw new Error(`Identity provider user update failed (${res.status})`);
+    }
+  }
+
   async deleteUser(sub: string): Promise<void> {
     const path = await this.userPath(sub);
     if (!path) return;

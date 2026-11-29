@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ProfileUseCases } from '../../src/application/usecases/profile/profile.usecases';
 import { PendingRegistration, UserProfile } from '../../src/domain/entities';
 import { ValidationError, ConflictError } from '../../src/shared/errors';
@@ -310,5 +310,164 @@ describe('ProfileUseCases — reintento de registro (bucle de verificación)', (
         identity: { createUser: async () => ({ sub: 'kc-otro' }) },
       }),
     ).resolves.toEqual({ keycloakUserId: 'kc-123' });
+  });
+});
+
+describe('ProfileUseCases — cambio de teléfono autenticado', () => {
+  const sub = 'kc-user-1';
+  let pendings: PendingInMemory;
+  let profiles: ProfilesInMemory;
+  let usecases: ProfileUseCases;
+
+  beforeEach(async () => {
+    pendings = new PendingInMemory();
+    profiles = new ProfilesInMemory();
+    usecases = new ProfileUseCases({ userProfiles: profiles, pendingRegistrations: pendings as any });
+    await profiles.upsert({
+      keycloakUserId: sub,
+      phone: '+573001112233',
+      phoneDigits: '573001112233',
+      name: 'Ana',
+      email: 'ana@test.com',
+      phoneVerified: true,
+      inviteSentAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+    });
+  });
+
+  it('changePhone devuelve token sin código y guarda el dueño en el pending', async () => {
+    const result = await usecases.changePhone({ keycloakUserId: sub, phone: '+573004445566' });
+
+    expect(result).not.toHaveProperty('code');
+    expect(result.id).toBeTruthy();
+    expect(result.verificationToken).toMatch(/^RY-[0-9a-f]{12}$/);
+    const pending = pendings.rows.get(result.id)!;
+    expect(pending.keycloakUserId).toBe(sub);
+    expect(pending.phoneDigits).toBe('573004445566');
+    expect(pending.firstName).toBe('Ana');
+    expect(pending.passwordEncrypted).toBe('');
+    expect(pending.codeHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(pending.code).toBeUndefined();
+    expect(new Date(pending.codeExpiresAt).getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('changePhone rechaza un teléfono usado por otra persona', async () => {
+    await profiles.upsert({
+      keycloakUserId: 'otro',
+      phone: '+573004445566',
+      phoneDigits: '573004445566',
+      name: 'Otro',
+      phoneVerified: true,
+      updatedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+    });
+    await expect(
+      usecases.changePhone({ keycloakUserId: sub, phone: '+573004445566' }),
+    ).rejects.toMatchObject({ code: 'PHONE_TAKEN' });
+
+    profiles.rows.delete('otro');
+    const pending: PendingRegistration = {
+      id: 'p-otro',
+      email: 'otro@test.com',
+      phone: '+573004445566',
+      phoneDigits: '573004445566',
+      firstName: 'Otro',
+      lastName: '',
+      city: '',
+      passwordEncrypted: '',
+      codeHash: 'otro-hash',
+      codeExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      createdAt: new Date().toISOString(),
+      keycloakUserId: 'otro',
+    };
+    await pendings.create(pending);
+    await expect(
+      usecases.changePhone({ keycloakUserId: sub, phone: '+573004445566' }),
+    ).rejects.toMatchObject({ code: 'PHONE_TAKEN' });
+  });
+
+  it('completePhoneChange aplica el teléfono verificado y marca el pending completado', async () => {
+    const originalEndpoint = process.env.WHATSAPP_EVENTS_ENDPOINT;
+    process.env.WHATSAPP_EVENTS_ENDPOINT = 'http://bot.local/events';
+    let publishedCode = '';
+    const fetchSpy = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.type === 'user.verify-code') publishedCode = body.user.code;
+      return { ok: true } as Response;
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    try {
+      const { id } = await usecases.changePhone({ keycloakUserId: sub, phone: '+573004445566' });
+      expect(publishedCode).toMatch(/^\d{6}$/);
+      await usecases.verifyCodeById({ id, code: publishedCode });
+      expect(await usecases.getPhoneChangeStatus(id, sub)).toEqual({
+        verified: true,
+        completed: false,
+        expired: false,
+        codeExpired: false,
+      });
+
+      await expect(usecases.completePhoneChange(id, sub)).resolves.toEqual({ keycloakUserId: sub });
+      const saved = profiles.rows.get(sub)!;
+      expect(saved.phone).toBe('+573004445566');
+      expect(saved.phoneDigits).toBe('573004445566');
+      expect(saved.phoneVerified).toBe(true);
+      expect(saved.verificationCodeHash).toBeUndefined();
+      expect(pendings.rows.get(id)!.completedAt).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+      if (originalEndpoint === undefined) delete process.env.WHATSAPP_EVENTS_ENDPOINT;
+      else process.env.WHATSAPP_EVENTS_ENDPOINT = originalEndpoint;
+    }
+  });
+
+  it('no revela ni permite completar el cambio de otro usuario', async () => {
+    const originalEndpoint = process.env.WHATSAPP_EVENTS_ENDPOINT;
+    process.env.WHATSAPP_EVENTS_ENDPOINT = 'http://bot.local/events';
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true }) as Response));
+    try {
+      const { id } = await usecases.changePhone({ keycloakUserId: sub, phone: '+573004445566' });
+      await pendings.markAsVerified(id);
+
+      expect(await usecases.getPhoneChangeStatus(id, 'intruso')).toEqual({
+        verified: false,
+        completed: false,
+        expired: true,
+        codeExpired: true,
+      });
+      await expect(usecases.completePhoneChange(id, 'intruso')).rejects.toMatchObject({
+        details: { code: 'NO_PENDING_REGISTRATION' },
+      });
+      expect(profiles.rows.get(sub)!.phone).toBe('+573001112233');
+      expect(pendings.rows.get(id)!.completedAt).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+      if (originalEndpoint === undefined) delete process.env.WHATSAPP_EVENTS_ENDPOINT;
+      else process.env.WHATSAPP_EVENTS_ENDPOINT = originalEndpoint;
+    }
+  });
+
+  it('save no reenvía invitación si el teléfono no cambia', async () => {
+    const originalEndpoint = process.env.WHATSAPP_EVENTS_ENDPOINT;
+    process.env.WHATSAPP_EVENTS_ENDPOINT = 'http://bot.local/events';
+    const fetchSpy = vi.fn(async () => ({ ok: true }) as Response);
+    vi.stubGlobal('fetch', fetchSpy);
+
+    try {
+      const saved = await usecases.save({
+        keycloakUserId: sub,
+        phone: '+573001112233',
+        name: 'Ana Maria',
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(saved.inviteSentAt).toBe('2026-01-01T00:00:00.000Z');
+      expect(saved.phoneVerified).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      if (originalEndpoint === undefined) delete process.env.WHATSAPP_EVENTS_ENDPOINT;
+      else process.env.WHATSAPP_EVENTS_ENDPOINT = originalEndpoint;
+    }
   });
 });

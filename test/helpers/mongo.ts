@@ -35,6 +35,7 @@ export class NoopIdentityGateway implements IdentityGateway {
     return { sub };
   }
   async setEnabled(): Promise<void> {}
+  async updateUser(): Promise<void> {}
   async deleteUser(): Promise<void> {}
   async findByEmail(): Promise<IdentityUser | null> {
     return null;
