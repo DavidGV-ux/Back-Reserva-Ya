@@ -1,9 +1,10 @@
-import { Router } from 'express';
+import { NextFunction, Request, Response, Router } from 'express';
 import { AppServices } from '../../../application/container';
 import { NotFoundError, ValidationError } from '../../../shared/errors';
 import { asyncRoute } from '../middleware/errors';
-import { optionalAuth, requireAuth, requireTenantHeader, requireTenantMembership } from '../middleware/auth';
+import { requireAuth, requireTenantHeader, requireTenantMembership } from '../middleware/auth';
 import { KeycloakVerifier } from '../../../infrastructure/auth/keycloak';
+import { assertWhatsappBotSecret } from './whatsapp.routes';
 import { publishAppointmentCreated } from '../whatsapp-events';
 import { z } from 'zod';
 import { param } from './params';
@@ -38,7 +39,18 @@ const createAppointmentSchema = z.object({
 
 export function publicRouter(services: AppServices, verifier: KeycloakVerifier): Router {
   const router = Router();
-  const optional = optionalAuth(verifier);
+  const authenticateBooking = (req: Request, res: Response, next: NextFunction) => {
+    if (req.body?.source === 'whatsapp') {
+      try {
+        assertWhatsappBotSecret(req.headers);
+        next();
+      } catch (err) {
+        next(err);
+      }
+      return;
+    }
+    return requireAuth(verifier)(req, res, next);
+  };
 
   router.get(
     '/tenants',
@@ -157,7 +169,7 @@ export function publicRouter(services: AppServices, verifier: KeycloakVerifier):
 
   router.post(
     '/:tenantId/appointments',
-    optional,
+    authenticateBooking,
     asyncRoute(async (req, res) => {
       const parsed = createAppointmentSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -187,7 +199,7 @@ export function publicRouter(services: AppServices, verifier: KeycloakVerifier):
         source: body.source,
         idempotencyKey: body.idempotencyKey,
         payment: body.payment,
-        actor: req.principal?.sub ?? 'web-anonymous',
+        actor: req.principal?.sub ?? body.source ?? 'web',
       });
       if (clientId && result.appointment.tenantId === param(req, 'tenantId')) {
         await services.tenants.ensureClientMembership(result.appointment.tenantId, clientId);

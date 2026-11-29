@@ -13,24 +13,10 @@ import { z } from 'zod';
 export function whatsappRouter(services: AppServices, verifier: KeycloakVerifier): Router {
   const router = Router();
 
-  const guard = (reqHeaders: Record<string, string | string[] | undefined>): void => {
-    const secret = process.env.WHATSAPP_BOT_SECRET;
-    const header = reqHeaders['x-whatsapp-secret'];
-    const auth = reqHeaders['authorization'];
-    const sent =
-      (typeof header === 'string' ? header : undefined) ??
-      (typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7) : undefined);
-    const a = Buffer.from(sent ?? '');
-    const b = Buffer.from(secret ?? '');
-    if (!secret || a.length !== b.length || !timingSafeEqual(a, b)) {
-      throw new ForbiddenError('invalid whatsapp bot secret');
-    }
-  };
-
   router.get(
     '/lookup',
     asyncRoute(async (req, res) => {
-      guard(req.headers);
+      assertWhatsappBotSecret(req.headers);
       if (typeof req.query.phone !== 'string' || !req.query.phone) {
         throw new ValidationError('phone query param is required');
       }
@@ -43,7 +29,7 @@ export function whatsappRouter(services: AppServices, verifier: KeycloakVerifier
   router.get(
     '/tenant',
     asyncRoute(async (req, res) => {
-      guard(req.headers);
+      assertWhatsappBotSecret(req.headers);
       if (typeof req.query.phoneNumberId !== 'string' || !req.query.phoneNumberId.trim()) {
         throw new ValidationError('phoneNumberId query param is required');
       }
@@ -72,7 +58,7 @@ export function whatsappRouter(services: AppServices, verifier: KeycloakVerifier
   router.post(
     '/verify-code',
     asyncRoute(async (req, res) => {
-      guard(req.headers);
+      assertWhatsappBotSecret(req.headers);
       const parsed = verifyCodeByPhoneSchema.safeParse(req.body ?? {});
       if (!parsed.success) {
         throw new ValidationError('invalid verification payload', {
@@ -111,6 +97,20 @@ export function whatsappRouter(services: AppServices, verifier: KeycloakVerifier
   );
 
   return router;
+}
+
+export function assertWhatsappBotSecret(reqHeaders: Record<string, string | string[] | undefined>): void {
+  const secret = process.env.WHATSAPP_BOT_SECRET;
+  const header = reqHeaders['x-whatsapp-secret'];
+  const auth = reqHeaders['authorization'];
+  const sent =
+    (typeof header === 'string' ? header : undefined) ??
+    (typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7) : undefined);
+  const a = Buffer.from(sent ?? '');
+  const b = Buffer.from(secret ?? '');
+  if (!secret || a.length !== b.length || !timingSafeEqual(a, b)) {
+    throw new ForbiddenError('invalid whatsapp bot secret');
+  }
 }
 
 export default whatsappRouter;

@@ -168,27 +168,66 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('RY-ANON-CLIENTID', () => {
-  it('un anónimo no puede inyectar clientInfo.clientId: llega undefined al usecase y no crea membresía', async () => {
+describe('RY-BOOKING-AUTH', () => {
+  const payload = () => ({
+    serviceId: 'svc-1',
+    professionalId: 'prof-1',
+    startTime: futureIso(),
+    clientInfo: {
+      clientId: INJECTED_CLIENT_ID,
+      name: 'Atacante',
+      phone: '3000000000',
+      habeasDataConsent: true,
+    },
+  });
+
+  it('rechaza 401 a un anónimo y no crea la cita', async () => {
     const m = httpMocks();
     const app = appFor(publicRouter(m.services, fakeVerifier()));
 
-    const res = await request(app).post(`/api/public/${TENANT_ID}/appointments`).send({
-      serviceId: 'svc-1',
-      professionalId: 'prof-1',
-      startTime: futureIso(),
-      clientInfo: {
-        clientId: INJECTED_CLIENT_ID,
-        name: 'Atacante',
-        phone: '3000000000',
-        habeasDataConsent: true,
-      },
-    });
+    const res = await request(app).post(`/api/public/${TENANT_ID}/appointments`).send(payload());
+
+    expect(res.status).toBe(401);
+    expect(m.createAppointment).not.toHaveBeenCalled();
+    expect(m.ensureClientMembership).not.toHaveBeenCalled();
+  });
+
+  it('usa el sub del token e ignora el clientId inyectado en el body', async () => {
+    const m = httpMocks();
+    const app = appFor(publicRouter(m.services, fakeVerifier()));
+
+    const res = await request(app)
+      .post(`/api/public/${TENANT_ID}/appointments`)
+      .set('Authorization', 'Bearer TOKEN_OWNER')
+      .send(payload());
 
     expect(res.status).toBe(200);
-    expect(m.createAppointment).toHaveBeenCalledTimes(1);
-    expect(m.createAppointment.mock.calls[0]?.[0].clientInfo.clientId).toBeUndefined();
-    expect(m.ensureClientMembership).not.toHaveBeenCalled();
+    expect(m.createAppointment.mock.calls[0]?.[0].clientInfo.clientId).toBe(OWNER_KC);
+    expect(m.ensureClientMembership).toHaveBeenCalledWith(TENANT_ID, OWNER_KC);
+  });
+
+  it('exige el secreto del bot para reservas de WhatsApp', async () => {
+    const previous = process.env.WHATSAPP_BOT_SECRET;
+    process.env.WHATSAPP_BOT_SECRET = 'bot-secret';
+    try {
+      const m = httpMocks();
+      const app = appFor(publicRouter(m.services, fakeVerifier()));
+      const body = { ...payload(), source: 'whatsapp' };
+
+      const missing = await request(app).post(`/api/public/${TENANT_ID}/appointments`).send(body);
+      expect(missing.status).toBe(403);
+      expect(m.createAppointment).not.toHaveBeenCalled();
+
+      const ok = await request(app)
+        .post(`/api/public/${TENANT_ID}/appointments`)
+        .set('x-whatsapp-secret', 'bot-secret')
+        .send(body);
+      expect(ok.status).toBe(200);
+      expect(m.createAppointment).toHaveBeenCalledTimes(1);
+    } finally {
+      if (previous === undefined) delete process.env.WHATSAPP_BOT_SECRET;
+      else process.env.WHATSAPP_BOT_SECRET = previous;
+    }
   });
 });
 
@@ -214,15 +253,20 @@ describe('booking contact validation', () => {
 
     const badName = await request(app)
       .post(`/api/public/${TENANT_ID}/appointments`)
+      .set('Authorization', 'Bearer TOKEN_OWNER')
       .send(payload({ clientInfo: { ...payload().clientInfo, name: 'Ana 123' } }));
     expect(badName.status).toBe(422);
 
     const badDocument = await request(app)
       .post(`/api/public/${TENANT_ID}/appointments`)
+      .set('Authorization', 'Bearer TOKEN_OWNER')
       .send(payload({ clientInfo: { ...payload().clientInfo, documentType: 'OTRO' } }));
     expect(badDocument.status).toBe(422);
 
-    const ok = await request(app).post(`/api/public/${TENANT_ID}/appointments`).send(payload());
+    const ok = await request(app)
+      .post(`/api/public/${TENANT_ID}/appointments`)
+      .set('Authorization', 'Bearer TOKEN_OWNER')
+      .send(payload());
     expect(ok.status).toBe(200);
     expect(m.createAppointment.mock.calls[0]?.[0].clientInfo).toMatchObject({
       phoneCountryCode: '57',
@@ -236,12 +280,14 @@ describe('booking contact validation', () => {
 
     const ok = await request(app)
       .post(`/api/public/${TENANT_ID}/appointments`)
+      .set('Authorization', 'Bearer TOKEN_OWNER')
       .send(payload({ notes: '  Carrera 10 # 20-30, apto 402  ' }));
     expect(ok.status).toBe(200);
     expect(m.createAppointment.mock.calls[0]?.[0].notes).toBe('Carrera 10 # 20-30, apto 402');
 
     const tooLong = await request(app)
       .post(`/api/public/${TENANT_ID}/appointments`)
+      .set('Authorization', 'Bearer TOKEN_OWNER')
       .send(payload({ notes: 'x'.repeat(1201) }));
     expect(tooLong.status).toBe(422);
   });

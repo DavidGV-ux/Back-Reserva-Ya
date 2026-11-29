@@ -112,7 +112,10 @@ function buildStandaloneWhatsappWebhookSimulator(deps: {
       `${deps.backBaseUrl}/api/public/${encodeURIComponent(tenant.tenantId)}/appointments`,
       {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: {
+          'content-type': 'application/json',
+          'x-whatsapp-secret': deps.whatsappBotSecret,
+        },
         body: JSON.stringify({
           serviceId: matchedService!.id,
           professionalId: matchedProfessional!.id,

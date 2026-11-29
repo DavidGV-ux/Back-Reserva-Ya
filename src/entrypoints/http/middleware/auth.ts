@@ -27,25 +27,6 @@ export function requireAuth(verifier: KeycloakVerifier) {
   };
 }
 
-/**
- * Verifica el Bearer token si viene presente, pero nunca rechaza la petición:
- * las rutas públicas siguen funcionando para usuarios anónimos (reserva web),
- * y si el token acompaña, se atribuye la acción al principal autenticado.
- */
-export function optionalAuth(verifier: KeycloakVerifier) {
-  return async (req: Request, _res: Response, next: NextFunction) => {
-    const header = req.headers.authorization;
-    if (header?.startsWith('Bearer ')) {
-      try {
-        req.principal = await verifier.verify(header.slice(7));
-      } catch {
-        req.principal = undefined;
-      }
-    }
-    next();
-  };
-}
-
 export function requireTenantHeader(req: Request, _res: Response, next: NextFunction): void {
   const tenantId = req.headers['x-tenant-id'];
   if (typeof tenantId !== 'string' || !tenantId) {
