@@ -470,6 +470,22 @@ describe('RY-EMAIL-VERIFIED-NO-PROOF — emailVerified nunca se deriva de la con
     expect(bodies[0].credentials[0].temporary).toBe(false);
   });
 
+  it('registro verificado por WhatsApp: requiredActions explícito vacío no encola VERIFY_EMAIL', async () => {
+    await gateway().createUser({
+      username: 'ry-wa-1',
+      email: 'ana@test.com',
+      temporaryPassword: 'secreta123',
+      persistentPassword: true,
+      requiredActions: [],
+      enabled: true,
+    });
+
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0].emailVerified).toBe(false);
+    expect(bodies[0].requiredActions).not.toContain('VERIFY_EMAIL');
+    expect(bodies[0].credentials[0].temporary).toBe(false);
+  });
+
   it('RY-PENDING-PLAINTEXT-PASSWORD · en producción exige REGISTRATION_ENCRYPTION_KEY (fail-closed)', async () => {
     const { encryptSecret } = await import('../../src/shared/crypto');
     const prevEnv = process.env.NODE_ENV;

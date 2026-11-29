@@ -138,12 +138,16 @@ export class KeycloakAdminGateway implements IdentityGateway {
     enabled?: boolean;
   }): Promise<{ sub: string }> {
     // `persistentPassword` solo define si la contraseña es definitiva. El email
-    // NUNCA se marca verificado sin prueba: en autorregistro se encola VERIFY_EMAIL.
+    // NUNCA se marca verificado sin prueba: el autorregistro (que no pasa
+    // requiredActions) encola VERIFY_EMAIL. Si el caller lo entrega explícitamente,
+    // esa lista es la definitiva: el registro verificado por WhatsApp pasa []
+    // porque ya hay prueba del número y no hay correo que verificar.
     const persistent = Boolean(input.persistentPassword);
-    const requiredActions = [...(input.requiredActions ?? [])];
-    if (persistent && !requiredActions.includes('VERIFY_EMAIL')) {
-      requiredActions.push('VERIFY_EMAIL');
-    }
+    const requiredActions = input.requiredActions
+      ? [...input.requiredActions]
+      : persistent
+        ? ['VERIFY_EMAIL']
+        : [];
     const res = await this.request('POST', `/admin/realms/${this.realm}/users`, {
       username: input.username,
       email: input.email,
