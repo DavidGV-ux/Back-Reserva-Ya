@@ -133,6 +133,11 @@ export class UserProfileMongoRepository implements UserProfileRepository {
 
   async upsert(profile: UserProfile): Promise<UserProfile> {
     const now = new Date();
+    const unset: Record<string, string> = {};
+    if (!profile.verificationCodeHash) unset.verification_code_hash = '';
+    if (!profile.codeExpiresAt) unset.code_expires_at = '';
+    if (!profile.codeSentAt) unset.code_sent_at = '';
+    if (!profile.verificationToken) unset.verification_token = '';
     await this.collection.updateOne(
       { keycloak_user_id: profile.keycloakUserId },
       {
@@ -151,6 +156,7 @@ export class UserProfileMongoRepository implements UserProfileRepository {
           ...(profile.verificationAttempts !== undefined ? { verification_attempts: profile.verificationAttempts } : {}),
           updated_at: now,
         },
+        ...(Object.keys(unset).length ? { $unset: unset } : {}),
         $setOnInsert: {
           keycloak_user_id: profile.keycloakUserId,
           created_at: now,

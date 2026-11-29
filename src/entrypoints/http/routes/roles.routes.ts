@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { AppServices } from '../../../application/container';
-import { ForbiddenError, NotFoundError, ValidationError } from '../../../shared/errors';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../../shared/errors';
 import { asyncRoute } from '../middleware/errors';
 import {
   requireAuth,
@@ -65,9 +65,26 @@ const inviteProfessionalSchema = z.object({
   weeklySchedule: z.record(z.string(), z.array(z.object({ start: z.string(), end: z.string() }))).optional(),
 });
 
-const profileSchema = z.object({
-  phone: z.string().min(7, 'teléfono requerido'),
-  city: z.string().optional(),
+const profileSchema = z
+  .object({
+    phone: z.string().min(7, 'teléfono requerido').optional(),
+    city: z.string().optional(),
+    name: z.string().min(1).optional(),
+    email: z.string().email().optional(),
+  })
+  .refine(
+    (d) =>
+      d.phone !== undefined ||
+      d.city !== undefined ||
+      d.name !== undefined ||
+      d.email !== undefined,
+    { message: 'at least one profile field must be provided' },
+  );
+
+const phoneChangeSchema = z.object({ phone: z.string().min(7, 'teléfono requerido') });
+const phoneResendSchema = z.object({
+  id: z.string().min(1),
+  phone: z.string().optional(),
 });
 
 const brandingSchema = z.object({
@@ -145,14 +162,96 @@ export function rolesRouter(services: AppServices, verifier: KeycloakVerifier): 
       if (!parsed.success) {
         throw new ValidationError('invalid profile payload', { issues: parsed.error.issues });
       }
+      const sub = req.principal!.sub;
+      const current = await services.profile.get(sub);
+      if (current?.phoneVerified && parsed.data.phone) {
+        const currentDigits = current.phone.replace(/[^0-9]/g, '');
+        const submittedDigits = parsed.data.phone.replace(/[^0-9]/g, '');
+        if (currentDigits !== submittedDigits) {
+          throw new ValidationError('phone change requires WhatsApp verification', {
+            code: 'PHONE_CHANGE_REQUIRES_VERIFICATION',
+          });
+        }
+      }
+
+      if (parsed.data.email || parsed.data.name) {
+        if (parsed.data.email) {
+          const owner = await services.identity.findByEmail(parsed.data.email);
+          if (owner && owner.sub !== sub) {
+            throw new ConflictError('EMAIL_TAKEN', 'email is already in use');
+          }
+        }
+        // El PUT de Keycloak reemplaza la representación: enviar siempre correo
+        // y nombre evita borrar el campo que el usuario no editó.
+        const [firstName, ...rest] = (parsed.data.name ?? req.principal!.name ?? '')
+          .trim()
+          .split(/\s+/);
+        await services.identity.updateUser(sub, {
+          email: parsed.data.email ?? req.principal!.email,
+          firstName: firstName || undefined,
+          lastName: rest.join(' ') || undefined,
+        });
+      }
+
       const saved = await services.profile.save({
-        keycloakUserId: req.principal!.sub,
-        phone: parsed.data.phone,
-        city: parsed.data.city,
-        name: req.principal!.name,
-        email: req.principal!.email,
+        keycloakUserId: sub,
+        phone: parsed.data.phone ?? current?.phone ?? '',
+        city: parsed.data.city ?? current?.city,
+        name: parsed.data.name ?? req.principal!.name,
+        email: parsed.data.email ?? req.principal!.email,
       });
       res.json({ profile: saved });
+    }),
+  );
+
+  router.post(
+    '/me/profile/phone/change',
+    requireAuth(verifier),
+    asyncRoute(async (req, res) => {
+      const parsed = phoneChangeSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new ValidationError('invalid phone change payload', { issues: parsed.error.issues });
+      }
+      const result = await services.profile.changePhone({
+        keycloakUserId: req.principal!.sub,
+        phone: parsed.data.phone,
+      });
+      res.json({ ok: true, id: result.id, verificationToken: result.verificationToken });
+    }),
+  );
+
+  router.post(
+    '/me/profile/phone/resend',
+    requireAuth(verifier),
+    asyncRoute(async (req, res) => {
+      const parsed = phoneResendSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw new ValidationError('invalid phone resend payload', { issues: parsed.error.issues });
+      }
+      const pending = await services.profile.getPendingById(parsed.data.id);
+      if (!pending) {
+        throw new ValidationError('no pending registration', { code: 'NO_PENDING_REGISTRATION' });
+      }
+      if (pending.keycloakUserId !== req.principal!.sub) {
+        throw new ForbiddenError('cannot resend another user verification');
+      }
+      const result = await services.profile.resendCode({
+        id: parsed.data.id,
+        phone: parsed.data.phone,
+      });
+      res.json({ ok: true, id: result.id, verificationToken: result.verificationToken });
+    }),
+  );
+
+  router.get(
+    '/me/profile/phone/status/:id',
+    requireAuth(verifier),
+    asyncRoute(async (req, res) => {
+      const status = await services.profile.getPhoneChangeStatus(
+        param(req, 'id'),
+        req.principal!.sub,
+      );
+      res.json({ ok: true, ...status });
     }),
   );
 

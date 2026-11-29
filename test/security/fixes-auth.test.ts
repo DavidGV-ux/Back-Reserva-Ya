@@ -229,6 +229,7 @@ describe('RY-REG-CODE-SELFVERIFY — el código nunca se expone al navegador', (
         .fn()
         .mockResolvedValue({ id: 'p1', verified: true }),
       completeRegistration: vi.fn().mockResolvedValue({ keycloakUserId: 'kc-1' }),
+      getPendingById: vi.fn().mockResolvedValue(null),
     };
     const { app } = mountWhatsapp(profile);
 
@@ -385,6 +386,33 @@ describe('RY-PENDING-PLAINTEXT-PASSWORD — secreto cifrado en reposo', () => {
     expect(set.password_encrypted).toBe('iv:tag:cipher');
     expect(JSON.stringify(set)).not.toContain('secreta123');
     expect(set.code_hash).toBeTruthy();
+  });
+
+  it('un cambio de teléfono verificado actualiza el perfil sin crear otra cuenta', async () => {
+    const oldSecret = process.env.WHATSAPP_BOT_SECRET;
+    process.env.WHATSAPP_BOT_SECRET = 'bot-secret';
+    const profile = {
+      verifyVerificationTokenByPhone: vi.fn().mockResolvedValue({ id: 'p2', verified: true }),
+      getPendingById: vi.fn().mockResolvedValue({ id: 'p2', keycloakUserId: 'kc-existing' }),
+      completePhoneChange: vi.fn().mockResolvedValue({ keycloakUserId: 'kc-existing' }),
+      completeRegistration: vi.fn(),
+    };
+    const { app } = mountWhatsapp(profile);
+
+    try {
+      const res = await request(app)
+        .post('/whatsapp/verify-code')
+        .set('x-whatsapp-secret', 'bot-secret')
+        .send({ phone: '+573001112233', verificationToken: 'RY-ab12cd34ef56' });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ ok: true, keycloakUserId: 'kc-existing' });
+      expect(profile.completePhoneChange).toHaveBeenCalledWith('p2', 'kc-existing');
+      expect(profile.completeRegistration).not.toHaveBeenCalled();
+    } finally {
+      if (oldSecret === undefined) delete process.env.WHATSAPP_BOT_SECRET;
+      else process.env.WHATSAPP_BOT_SECRET = oldSecret;
+    }
   });
 
   it('RY-PENDING-PLAINTEXT-PASSWORD · completeRegistration descifra y entrega la contraseña correcta a Keycloak', async () => {

@@ -53,6 +53,7 @@ export class ProfileUseCases {
     const city = String(input.city ?? '').trim();
     const phoneDigits = phone.replace(/[^0-9]/g, '');
     const existing = await this.repos.userProfiles.findByKeycloakUserId(input.keycloakUserId);
+    const phoneUnchanged = Boolean(existing && existing.phoneDigits === phoneDigits);
 
     const profile: UserProfile = {
       keycloakUserId: input.keycloakUserId,
@@ -61,13 +62,14 @@ export class ProfileUseCases {
       city,
       name: input.name,
       email: input.email,
+      phoneVerified: phoneUnchanged ? existing?.phoneVerified : undefined,
       updatedAt: new Date().toISOString(),
       createdAt: existing?.createdAt ?? new Date().toISOString(),
     };
 
-    // Evitar duplicar el envío de la invitación en cada guardado.
-    if (existing?.inviteSentAt) {
-      delete profile.inviteSentAt;
+    // El mismo teléfono no dispara otra invitación: conserva la ya enviada.
+    if (existing && (phoneUnchanged || existing.inviteSentAt)) {
+      if (existing.inviteSentAt) profile.inviteSentAt = existing.inviteSentAt;
     } else {
       const sent = await this.#sendInvite(profile);
       if (sent) profile.inviteSentAt = new Date().toISOString();
@@ -503,8 +505,8 @@ export class ProfileUseCases {
   }
 
   /**
-   * Cambia el número pendiente de verificación y reenvía el código (sujeto
-   * al cooldown de 4 minutos).
+   * Inicia el cambio de teléfono de un usuario autenticado. El código viaja
+   * SOLO por WhatsApp: al cliente se le devuelve un token de verificación.
    */
   async changePhone(input: {
     keycloakUserId: string;
@@ -512,9 +514,7 @@ export class ProfileUseCases {
     city?: string;
     name?: string;
     email?: string;
-  }): Promise<{ id: string; code: string; retryAfterSeconds: number }> {
-    // changePhone no aplica a registros pendientes; se usa para usuarios
-    // ya verificados que quieren cambiar su teléfono.
+  }): Promise<{ id: string; verificationToken: string; retryAfterSeconds: number }> {
     const phone = normalizePhoneE164(input.phone);
     if (!phone) {
       throw new ValidationError('phone is not a valid E.164 number', { phone: input.phone });
@@ -523,29 +523,99 @@ export class ProfileUseCases {
     if (!existing) {
       throw new ValidationError('user not found', { code: 'USER_NOT_FOUND' });
     }
+    const phoneDigits = phone.replace(/[^0-9]/g, '');
+    const profileWithPhone = await this.repos.userProfiles.findByPhone(phoneDigits);
+    if (profileWithPhone && profileWithPhone.keycloakUserId !== input.keycloakUserId) {
+      throw new ConflictError('PHONE_TAKEN', 'phone is already in use');
+    }
+    const pendingWithPhone = await this.repos.pendingRegistrations.findByPhone(phoneDigits);
+    if (pendingWithPhone && pendingWithPhone.keycloakUserId !== input.keycloakUserId) {
+      throw new ConflictError('PHONE_TAKEN', 'phone is already in another verification');
+    }
+    await this.repos.pendingRegistrations.deleteByPhone(phoneDigits);
+
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const codeHash = createHash('sha256').update(code).digest('hex');
     const id = randomBytes(16).toString('hex');
     const now = Date.now();
-
-    // Guardar como pending para verificar el nuevo teléfono.
-    const phoneDigits = phone.replace(/[^0-9]/g, '');
+    const firstName = existing.name ?? input.name ?? '';
     const registration: PendingRegistration = {
       id,
-      email: existing.email ?? '',
+      email: existing.email ?? input.email ?? '',
       phone,
       phoneDigits,
-      firstName: existing.name ?? '',
+      firstName,
       lastName: '',
       city: input.city ?? existing.city ?? '',
       passwordEncrypted: '', // no se revalida la contraseña
-      code,
       codeHash,
       codeExpiresAt: new Date(now + CODE_TTL_MS).toISOString(),
       createdAt: new Date(now).toISOString(),
+      keycloakUserId: input.keycloakUserId,
     };
     await this.repos.pendingRegistrations.create(registration);
-    return { id, code, retryAfterSeconds: 0 };
+    await publishPhoneVerificationCode({ phone, code, name: firstName });
+
+    return { id, verificationToken: buildVerificationToken(id, codeHash), retryAfterSeconds: 0 };
+  }
+
+  /**
+   * Estado del cambio de teléfono para el dueño del pending. Un id ajeno o
+   * inexistente se reporta como expirado para no revelar pendientes de otros.
+   */
+  async getPhoneChangeStatus(
+    id: string,
+    keycloakUserId: string,
+  ): Promise<{ verified: boolean; completed: boolean; expired: boolean; codeExpired: boolean }> {
+    const pending = await this.repos.pendingRegistrations.findById(id);
+    if (!pending || pending.keycloakUserId !== keycloakUserId) {
+      return { verified: false, completed: false, expired: true, codeExpired: true };
+    }
+    const verified = pending.phoneVerified === true;
+    const completed = Boolean(pending.completedAt);
+    const codeExpired =
+      !verified &&
+      !completed &&
+      Boolean(pending.codeExpiresAt) &&
+      new Date(pending.codeExpiresAt).getTime() < Date.now();
+    return { verified, completed, expired: false, codeExpired };
+  }
+
+  /**
+   * Aplica el teléfono ya verificado al perfil existente y cierra el pending.
+   */
+  async completePhoneChange(
+    id: string,
+    keycloakUserId: string,
+  ): Promise<{ keycloakUserId: string }> {
+    const pending = await this.repos.pendingRegistrations.findById(id);
+    if (!pending || pending.keycloakUserId !== keycloakUserId) {
+      throw new ValidationError('phone change not found', { code: 'NO_PENDING_REGISTRATION' });
+    }
+    if (pending.phoneVerified !== true || pending.codeHash !== '') {
+      throw new ValidationError('phone not verified', { code: 'PHONE_NOT_VERIFIED' });
+    }
+    const existing = await this.repos.userProfiles.findByKeycloakUserId(keycloakUserId);
+    if (!existing) {
+      throw new ValidationError('user not found', { code: 'USER_NOT_FOUND' });
+    }
+    await this.repos.userProfiles.upsert({
+      ...existing,
+      phone: pending.phone,
+      phoneDigits: pending.phoneDigits,
+      phoneVerified: true,
+      verificationCodeHash: undefined,
+      codeExpiresAt: undefined,
+      codeSentAt: undefined,
+      verificationAttempts: 0,
+      verificationToken: undefined,
+      updatedAt: new Date().toISOString(),
+    });
+    await this.repos.pendingRegistrations.markCompleted(id, {
+      keycloakUserId,
+      completedAt: new Date().toISOString(),
+    });
+    return { keycloakUserId };
   }
 
   async #sendInvite(profile: UserProfile): Promise<boolean> {

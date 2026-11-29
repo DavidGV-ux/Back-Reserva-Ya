@@ -87,15 +87,21 @@ export function whatsappRouter(services: AppServices, verifier: KeycloakVerifier
             code: parsed.data.code ?? '',
           });
       const { id } = verified;
+      // El pending de un usuario autenticado solo cambia su perfil; el registro
+      // completo crea el usuario en Keycloak desde cero.
+      const pending = await services.profile.getPendingById(id);
 
-      // Completar el registro: crear en Keycloak + user_profiles
-      // (usa los datos guardados en pending_registrations).
-      const { keycloakUserId } = await services.profile.completeRegistration({
-        id,
-        identity: {
-          createUser: (input) => services.identity.createUser(input),
-        },
-      });
+      let keycloakUserId: string;
+      if (pending?.keycloakUserId) {
+        ({ keycloakUserId } = await services.profile.completePhoneChange(id, pending.keycloakUserId));
+      } else {
+        ({ keycloakUserId } = await services.profile.completeRegistration({
+          id,
+          identity: {
+            createUser: (input) => services.identity.createUser(input),
+          },
+        }));
+      }
 
       res.json({ ok: true, keycloakUserId });
     }),
