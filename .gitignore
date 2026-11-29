@@ -12,3 +12,4 @@ coverage/
 # credenciales nunca se versionan
 **/secrets.env
 **/*.pem
+gitleaks-report.json
