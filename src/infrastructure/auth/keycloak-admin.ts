@@ -17,6 +17,8 @@ interface KcUserRep {
   username?: string;
   email?: string;
   enabled?: boolean;
+  firstName?: string;
+  lastName?: string;
 }
 
 /**
@@ -111,6 +113,8 @@ export class KeycloakAdminGateway implements IdentityGateway {
       enabled: Boolean(user.enabled),
       email: user.email,
       username: user.username ?? '',
+      firstName: user.firstName,
+      lastName: user.lastName,
     };
   }
 
@@ -128,6 +132,8 @@ export class KeycloakAdminGateway implements IdentityGateway {
       enabled: Boolean(match.enabled),
       email: match.email,
       username: match.username ?? '',
+      firstName: match.firstName,
+      lastName: match.lastName,
     };
   }
 

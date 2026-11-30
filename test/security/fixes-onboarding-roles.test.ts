@@ -146,7 +146,7 @@ describe('fixes de seguridad — onboarding, roles, disponibilidad', () => {
       uc.inviteProfessional({
         actor: ACTOR,
         tenantId: 'tenant-a',
-        professional: { name: 'Ana', email: 'ana@example.com', serviceIds: ['svc-foreign'] },
+        professional: { email: 'ana@example.com', serviceIds: ['svc-foreign'] },
       }),
     ).rejects.toBeInstanceOf(NotFoundError);
     expect(createdProfessionals).toHaveLength(0);
@@ -156,9 +156,9 @@ describe('fixes de seguridad — onboarding, roles, disponibilidad', () => {
       new OnboardingUseCases(ok.deps).inviteProfessional({
         actor: ACTOR,
         tenantId: 'tenant-a',
-        professional: { name: 'Ana', email: 'ana@example.com', serviceIds: ['svc-own'] },
+        professional: { email: 'ana@example.com', serviceIds: ['svc-own'] },
       }),
-    ).resolves.toMatchObject({ linkedExistingAccount: true });
+    ).resolves.toMatchObject({ invitation: { status: 'pending' } });
     expect(ok.deps.invitations.create).toHaveBeenCalled();
     expect(ok.createdProfessionals).toHaveLength(0);
   });

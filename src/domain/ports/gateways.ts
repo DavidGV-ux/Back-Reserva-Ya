@@ -95,6 +95,8 @@ export interface IdentityUser {
   enabled: boolean;
   email?: string;
   username: string;
+  firstName?: string;
+  lastName?: string;
 }
 
 export interface IdentityGateway {
