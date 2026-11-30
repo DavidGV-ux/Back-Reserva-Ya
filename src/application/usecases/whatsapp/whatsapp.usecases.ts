@@ -5,6 +5,8 @@ import { AppointmentRepository, ProfessionalRepository, TenantRepository, UserPr
 export interface WhatsappIdentity {
   role: 'owner' | 'professional' | 'client' | null;
   phone: string;
+  /** true solo cuando el teléfono pertenece a un perfil verificado por WhatsApp. */
+  verified?: boolean;
   tenantId?: string;
   slug?: string;
   tenantName?: string;
@@ -39,6 +41,11 @@ export class WhatsappUseCases {
       throw new ValidationError('phone is not a valid E.164 number', { phone });
     }
 
+    const profile = this.repos.profiles
+      ? await this.repos.profiles.findByPhone(normalized.replace(/[^0-9]/g, ''))
+      : null;
+    const verified = profile?.phoneVerified === true;
+
     const tenants = (await this.repos.tenants.list()).filter(
       (t) => t.bookingStatus === 'active' && !t.deletedAt,
     );
@@ -48,6 +55,7 @@ export class WhatsappUseCases {
       return {
         role: 'owner',
         phone: normalized,
+        verified,
         tenantId: owner.tenantId,
         slug: owner.slug,
         tenantName: owner.name,
@@ -66,6 +74,7 @@ export class WhatsappUseCases {
         return {
           role: 'professional',
           phone: normalized,
+          verified,
           professionalId: professional.id,
           professionalName: professional.name,
           tenantId: tenant.tenantId,
@@ -87,6 +96,7 @@ export class WhatsappUseCases {
         return {
           role: 'client',
           phone: normalized,
+          verified,
           clientName: history[0]?.clientInfo.name ?? '',
           tenantId: tenant.tenantId,
           slug: tenant.slug,
@@ -97,19 +107,17 @@ export class WhatsappUseCases {
     }
 
     // Usuario registrado en la web que completó su perfil (teléfono + ciudad).
-    if (this.repos.profiles) {
-      const profile = await this.repos.profiles.findByPhone(normalized.replace(/[^0-9]/g, ''));
-      if (profile) {
-        return {
-          role: null,
-          phone: normalized,
-          city: profile.city,
-          clientName: profile.name ?? '',
-        };
-      }
+    if (profile) {
+      return {
+        role: null,
+        phone: normalized,
+        verified,
+        city: profile.city,
+        clientName: profile.name ?? '',
+      };
     }
 
-    return { role: null, phone: normalized };
+    return { role: null, phone: normalized, verified };
   }
 
   /**

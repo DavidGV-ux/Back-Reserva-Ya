@@ -173,6 +173,7 @@ export class AppServices {
     this.history = new HistoryUseCases({
       tenants: deps.repos.tenants,
       appointments: deps.repos.appointments,
+      userProfiles: deps.repos.userProfiles,
     });
     this.dashboard = new DashboardUseCases({
       tenants: deps.repos.tenants,
