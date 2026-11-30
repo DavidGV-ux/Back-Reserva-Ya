@@ -1,4 +1,5 @@
 import { IdentityGateway, IdentityUser, RealmRole } from '../../domain/ports/gateways';
+import { DomainError } from '../../shared/errors';
 
 interface TokenResponse {
   access_token: string;
@@ -275,7 +276,25 @@ export class KeycloakAdminGateway implements IdentityGateway {
       temporary: false,
     });
     if (!res.ok && res.status !== 204) {
-      throw new Error(`Identity provider password reset failed (${res.status})`);
+      const reason = await res
+        .json()
+        .then((body: unknown) => {
+          const parsed = body as {
+            errorMessage?: string;
+            error_description?: string;
+            error?: string;
+          };
+          return [parsed?.errorMessage, parsed?.error_description, parsed?.error]
+            .filter(Boolean)
+            .join(' ');
+        })
+        .catch(() => '');
+      // Keycloak aplica passwordHistory(3): distingue ese caso de una política
+      // incumplida para que la UI pueda decir qué hacer con la contraseña.
+      if (/histor|old password|previous password|recently used/i.test(reason)) {
+        throw new DomainError('PASSWORD_REUSED', 'password was used before');
+      }
+      throw new DomainError('PASSWORD_REJECTED', `password reset failed (${res.status})`);
     }
   }
 }

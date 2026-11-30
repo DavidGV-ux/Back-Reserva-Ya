@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import { AppServices } from '../../../application/container';
-import { ConflictError, ValidationError } from '../../../shared/errors';
+import { ConflictError, DomainError, ValidationError } from '../../../shared/errors';
 import { asyncRoute } from '../middleware/errors';
 import { z } from 'zod';
 
@@ -297,8 +297,8 @@ export function authRouter(services: AppServices): Router {
           },
         });
       } catch (err) {
-        if (err instanceof ValidationError) throw err;
-        throw new ValidationError('password was rejected', { code: 'PASSWORD_REJECTED' });
+        if (err instanceof DomainError) throw err;
+        throw new DomainError('PASSWORD_REJECTED', 'password was rejected');
       }
       res.json({ ok: true });
     }),
