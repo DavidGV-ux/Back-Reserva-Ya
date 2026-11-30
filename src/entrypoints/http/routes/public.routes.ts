@@ -229,7 +229,7 @@ export function publicRouter(services: AppServices, verifier: KeycloakVerifier):
     requireAuth(verifier),
     asyncRoute(async (req, res) => {
       const tenantId = param(req, 'tenantId');
-      const appointments = await services.history.historyByClient({
+      const appointments = await services.history.historyForAuthenticatedClient({
         tenantId,
         clientId: req.principal!.sub,
       });

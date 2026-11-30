@@ -220,7 +220,7 @@ export function rolesRouter(services: AppServices, verifier: KeycloakVerifier): 
     '/me/appointments',
     requireAuth(verifier),
     asyncRoute(async (req, res) => {
-      const appointments = await services.history.historyByClient({ clientId: req.principal!.sub });
+      const appointments = await services.history.historyForAuthenticatedClient({ clientId: req.principal!.sub });
       res.json(appointments);
     }),
   );

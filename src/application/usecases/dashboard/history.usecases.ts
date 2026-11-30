@@ -3,12 +3,14 @@ import { normalizePhoneE164 } from '../../../shared/phone';
 import { Appointment } from '../../../domain/entities';
 import { AppointmentRepository } from '../../../domain/ports/repositories';
 import { TenantRepository } from '../../../domain/ports/repositories';
+import { UserProfileRepository } from '../../../domain/ports/repositories';
 
 export class HistoryUseCases {
   constructor(
     private readonly repos: {
       tenants: TenantRepository;
       appointments: AppointmentRepository;
+      userProfiles?: UserProfileRepository;
     },
   ) {}
 
@@ -34,6 +36,16 @@ export class HistoryUseCases {
       documentId: input.documentId,
     });
     return appointments.sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
+  }
+
+  /** Historial del usuario autenticado: incluye citas de WhatsApp ligadas a su teléfono verificado. */
+  async historyForAuthenticatedClient(input: { tenantId?: string; clientId: string }): Promise<Appointment[]> {
+    const profile = await this.repos.userProfiles?.findByKeycloakUserId(input.clientId);
+    return this.historyByClient({
+      tenantId: input.tenantId,
+      clientId: input.clientId,
+      phone: profile?.phoneVerified ? profile.phone : undefined,
+    });
   }
 
   async clientAppointments(input: { tenantId?: string; clientId: string }): Promise<Appointment[]> {
