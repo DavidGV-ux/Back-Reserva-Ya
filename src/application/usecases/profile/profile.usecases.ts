@@ -232,6 +232,12 @@ export class ProfileUseCases {
     const changingNumber = phoneDigits !== existing.phoneDigits;
 
     if (changingNumber) {
+      // Un número ya verificado pertenece a una cuenta: nunca se puede reclamar
+      // desde un registro pendiente, aunque el cambio venga por "corregir número".
+      const registered = await this.findByPhone(phone);
+      if (registered?.phoneVerified) {
+        throw new ConflictError('PHONE_TAKEN', 'phone is already registered');
+      }
       // Evitar duplicar pendientes para el nuevo número. Si otro registro
       // pendiente ya usa ese teléfono con otro correo, no secuestrarlo.
       const conflict = await this.repos.pendingRegistrations.findByPhone(phoneDigits);
