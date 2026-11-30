@@ -618,6 +618,100 @@ export class ProfileUseCases {
     return { keycloakUserId };
   }
 
+  /**
+   * Recuperación de contraseña: el código viaja solo por WhatsApp al número
+   * ya verificado del perfil. Si el número no existe, responde igual para no
+   * revelar qué cuentas están registradas.
+   */
+  async requestPasswordReset(phone: string): Promise<{ retryAfterSeconds: number }> {
+    const normalized = normalizePhoneE164(phone);
+    if (!normalized) {
+      throw new ValidationError('phone is not a valid E.164 number', { phone });
+    }
+    const profile = await this.repos.userProfiles.findByPhone(normalized.replace(/[^0-9]/g, ''));
+    if (!profile?.phoneVerified) return { retryAfterSeconds: 0 };
+
+    const lastSentAt = profile.codeSentAt ? new Date(profile.codeSentAt).getTime() : 0;
+    const elapsed = Date.now() - lastSentAt;
+    if (lastSentAt && elapsed < RESEND_COOLDOWN_MS) {
+      throw new ConflictError('CODE_RATE_LIMITED', 'code recently sent, please wait', {
+        retryAfterSeconds: Math.ceil((RESEND_COOLDOWN_MS - elapsed) / 1000),
+      });
+    }
+
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const now = new Date();
+    await this.repos.userProfiles.upsert({
+      ...profile,
+      verificationCodeHash: createHash('sha256').update(code).digest('hex'),
+      codeExpiresAt: new Date(now.getTime() + CODE_TTL_MS).toISOString(),
+      codeSentAt: now.toISOString(),
+      verificationAttempts: 0,
+      updatedAt: now.toISOString(),
+    });
+    await publishPhoneVerificationCode({ phone: normalized, code, name: profile.name, channel: 'reset' });
+    return { retryAfterSeconds: Math.ceil(RESEND_COOLDOWN_MS / 1000) };
+  }
+
+  async verifyPasswordResetCode(input: { phone: string; code: string }): Promise<{ ok: true }> {
+    await this.#assertResetCode(await this.#resetProfile(input.phone), input.code);
+    return { ok: true };
+  }
+
+  async confirmPasswordReset(input: {
+    phone: string;
+    code: string;
+    password: string;
+    identity: { resetPassword(sub: string, password: string): Promise<void> };
+  }): Promise<{ ok: true }> {
+    const profile = await this.#resetProfile(input.phone);
+    await this.#assertResetCode(profile, input.code);
+    await input.identity.resetPassword(profile.keycloakUserId, input.password);
+    await this.repos.userProfiles.upsert({
+      ...profile,
+      verificationCodeHash: undefined,
+      codeExpiresAt: undefined,
+      codeSentAt: undefined,
+      verificationAttempts: 0,
+      updatedAt: new Date().toISOString(),
+    });
+    return { ok: true };
+  }
+
+  async #resetProfile(phone: string): Promise<UserProfile> {
+    const normalized = normalizePhoneE164(phone);
+    if (!normalized) {
+      throw new ValidationError('phone is not a valid E.164 number', { phone });
+    }
+    const profile = await this.repos.userProfiles.findByPhone(normalized.replace(/[^0-9]/g, ''));
+    if (!profile?.phoneVerified) {
+      throw new ValidationError('invalid code', { code: 'INVALID_CODE' });
+    }
+    return profile;
+  }
+
+  async #assertResetCode(profile: UserProfile, code: string): Promise<void> {
+    if (!profile.verificationCodeHash || !profile.codeExpiresAt) {
+      throw new ValidationError('no reset code pending', { code: 'INVALID_CODE' });
+    }
+    if (new Date(profile.codeExpiresAt).getTime() < Date.now()) {
+      throw new ValidationError('code expired', { code: 'CODE_EXPIRED' });
+    }
+    const attempts = profile.verificationAttempts ?? 0;
+    if (attempts >= MAX_ATTEMPTS) {
+      throw new ValidationError('too many attempts', { code: 'TOO_MANY_ATTEMPTS' });
+    }
+    const hash = createHash('sha256').update(code.trim()).digest('hex');
+    if (hash !== profile.verificationCodeHash) {
+      await this.repos.userProfiles.upsert({
+        ...profile,
+        verificationAttempts: attempts + 1,
+        updatedAt: new Date().toISOString(),
+      });
+      throw new ValidationError('invalid code', { code: 'INVALID_CODE' });
+    }
+  }
+
   async #sendInvite(profile: UserProfile): Promise<boolean> {
     try {
       return await publishUserInvite({
