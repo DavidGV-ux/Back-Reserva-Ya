@@ -62,7 +62,7 @@ export class ProfileUseCases {
       city,
       name: input.name,
       email: input.email,
-      phoneVerified: phoneUnchanged ? existing?.phoneVerified : undefined,
+      phoneVerified: phoneUnchanged && existing?.phoneVerified === true,
       updatedAt: new Date().toISOString(),
       createdAt: existing?.createdAt ?? new Date().toISOString(),
     };
