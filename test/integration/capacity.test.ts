@@ -97,26 +97,22 @@ describe('capacity bookings (integration)', () => {
     actor: 'web-test',
   });
 
-  it('acepta dos reservas simultáneas y rechaza la tercera', async () => {
+  it('rechaza la segunda reserva del mismo profesional y franja aunque el tenant pida aforo compartido', async () => {
     const start = bogotaIso(monday, 9);
     await ctx.services.booking.createAppointment({
       ...booking(start),
       idempotencyKey: `cap-a-${hexId()}`,
     });
-    await ctx.services.booking.createAppointment({
-      ...booking(start),
-      idempotencyKey: `cap-b-${hexId()}`,
-    });
 
     await expect(
       ctx.services.booking.createAppointment({
         ...booking(start),
-        idempotencyKey: `cap-c-${hexId()}`,
+        idempotencyKey: `cap-b-${hexId()}`,
       }),
     ).rejects.toMatchObject({ code: 'AVAILABILITY_CONFLICT' });
   });
 
-  it('la disponibilidad refleja el aforo compartido, no el profesional', async () => {
+  it('la disponibilidad marca el horario ocupado después de la primera reserva', async () => {
     const start = bogotaIso(monday, 10);
     await ctx.services.booking.createAppointment({
       ...booking(start),
@@ -129,30 +125,10 @@ describe('capacity bookings (integration)', () => {
       durationMinutes: 30,
       timezone: 'America/Bogota',
       granularityMinutes: 30,
-      capacityMode: true,
-      capacity: 2,
       now: new Date(bogotaIso(monday, 8)),
     });
     const slotAfterOne = afterOne.find((s) => s.start === start);
-    expect(slotAfterOne?.available).toBe(true);
-
-    await ctx.services.booking.createAppointment({
-      ...booking(start),
-      idempotencyKey: `cap-e-${hexId()}`,
-    });
-    const afterTwo = await ctx.services.availability.listSlots({
-      tenantId: tenant.tenantId,
-      professionalId: professional.id,
-      date: monday.toISOString().slice(0, 10),
-      durationMinutes: 30,
-      timezone: 'America/Bogota',
-      granularityMinutes: 30,
-      capacityMode: true,
-      capacity: 2,
-      now: new Date(bogotaIso(monday, 8)),
-    });
-    const slotAfterTwo = afterTwo.find((s) => s.start === start);
-    expect(slotAfterTwo?.available).toBe(false);
-    expect(slotAfterTwo?.reason).toBe('booked');
+    expect(slotAfterOne?.available).toBe(false);
+    expect(slotAfterOne?.reason).toBe('booked');
   });
 });

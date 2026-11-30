@@ -58,7 +58,7 @@ describe('pending payment expiration (RNF-21)', () => {
     expect(slots).toBe(0);
   });
 
-  it('skips appointments younger than the tenant timeout', async () => {
+  it('skips appointments younger than the 10-minute hold', async () => {
     const created = await ctx.services.booking.createAppointment(bookingInput(bogotaIso(monday, 10), `exp-key-${shop.tenant.tenantId}-2`));
     await backdateAppointment(ctx, created.appointment.id, 5);
 
@@ -67,6 +67,34 @@ describe('pending payment expiration (RNF-21)', () => {
 
     const fresh = await ctx.services.booking.getAppointment(shop.tenant.tenantId, created.appointment.id);
     expect(fresh.status).toBe('pending_payment');
+  });
+
+  it('libera el horario a los 10 minutos aunque el tenant configure 15', async () => {
+    const created = await ctx.services.booking.createAppointment(
+      bookingInput(bogotaIso(monday, 12), `exp-10min-key-${shop.tenant.tenantId}`),
+    );
+    await backdateAppointment(ctx, created.appointment.id, 11);
+
+    const result = await ctx.services.payments.expirePendingPayments();
+    expect(result.expired).toBeGreaterThanOrEqual(1);
+
+    const fresh = await ctx.services.booking.getAppointment(shop.tenant.tenantId, created.appointment.id);
+    expect(fresh.status).toBe('expired');
+  });
+
+  it('no reabre el pago cuando el hold ya venció, aunque el token todavía no expire', async () => {
+    const created = await ctx.services.booking.createAppointment(
+      bookingInput(bogotaIso(monday, 13), `exp-session-key-${shop.tenant.tenantId}`),
+    );
+    const session = await ctx.services.paymentSessions.createSession({
+      tenantId: shop.tenant.tenantId,
+      appointmentId: created.appointment.id,
+    });
+    await backdateAppointment(ctx, created.appointment.id, 11);
+
+    await expect(
+      ctx.services.paymentSessions.resolveSession({ token: session.token }),
+    ).rejects.toMatchObject({ code: 'SESSION_EXPIRED' });
   });
 
   it('does not double-expire an already expired appointment', async () => {
