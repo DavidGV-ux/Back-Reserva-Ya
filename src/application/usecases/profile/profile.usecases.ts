@@ -154,7 +154,8 @@ export class ProfileUseCases {
             phoneVerified: undefined,
             verificationAttempts: 0,
           });
-          await publishPhoneVerificationCode({ phone, code, name: existingPending.firstName });
+          // El aviso por WhatsApp es best-effort: no bloquea la respuesta web.
+          void publishPhoneVerificationCode({ phone, code, name: existingPending.firstName });
           return {
             id: existingPending.id,
             code,
@@ -195,7 +196,8 @@ export class ProfileUseCases {
 
     await this.repos.pendingRegistrations.create(registration);
     // Entrega fuera de banda: el código NUNCA se devuelve al navegador.
-    await publishPhoneVerificationCode({ phone, code, name: input.firstName });
+    // El aviso por WhatsApp es best-effort: no bloquea la respuesta web.
+    void publishPhoneVerificationCode({ phone, code, name: input.firstName });
 
     return { id, code, verificationToken: buildVerificationToken(id, codeHash), retryAfterSeconds: 0 };
   }
@@ -267,7 +269,8 @@ export class ProfileUseCases {
 
     await this.repos.pendingRegistrations.deleteById(existing.id);
     await this.repos.pendingRegistrations.create(updated);
-    await publishPhoneVerificationCode({ phone, code, name: existing.firstName });
+    // El aviso por WhatsApp es best-effort: no bloquea la respuesta web.
+    void publishPhoneVerificationCode({ phone, code, name: existing.firstName });
 
     return {
       id: updated.id,

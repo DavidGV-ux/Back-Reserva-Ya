@@ -102,6 +102,27 @@ describe('ProfileUseCases — reintento de registro (bucle de verificación)', (
     expect(rows).toHaveLength(1);
   });
 
+  it('el registro responde sin esperar al aviso de WhatsApp', async () => {
+    const originalEndpoint = process.env.WHATSAPP_EVENTS_ENDPOINT;
+    process.env.WHATSAPP_EVENTS_ENDPOINT = 'http://bot.local/events';
+    // fetch nunca responde: si el registro lo esperara, esta prueba colgaría.
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    try {
+      const result = await Promise.race([
+        usecases.requestCode(baseInput),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('registro bloqueado por WhatsApp')), 500),
+        ),
+      ]);
+      expect(result.id).toBeTruthy();
+      expect(result.verificationToken).toMatch(/^RY-[0-9a-f]{12}$/);
+    } finally {
+      vi.unstubAllGlobals();
+      if (originalEndpoint === undefined) delete process.env.WHATSAPP_EVENTS_ENDPOINT;
+      else process.env.WHATSAPP_EVENTS_ENDPOINT = originalEndpoint;
+    }
+  });
+
   it('el token del deep link verifica solo desde el teléfono del pending y se regenera al reintentar', async () => {
     const first = await usecases.requestCode(baseInput);
     const second = await usecases.requestCode(baseInput);
