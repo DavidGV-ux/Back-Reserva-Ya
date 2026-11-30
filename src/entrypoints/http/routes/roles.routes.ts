@@ -611,6 +611,7 @@ export function rolesRouter(services: AppServices, verifier: KeycloakVerifier): 
         tenantId: param(req, 'tenantId'),
         professional: parsed.data,
       });
+      res.setHeader('Cache-Control', 'no-store');
       res.status(201).json(result);
     }),
   );

@@ -125,6 +125,7 @@ describe('onboarding (integration)', () => {
       professional: {
         name: 'Andrea Pérez',
         email: 'andrea@example.com',
+        phone: '+57 300 111 2233',
         serviceIds: [service.id],
         weeklySchedule: { monday: [{ start: '09:00', end: '17:00' }] },
       },
@@ -145,6 +146,11 @@ describe('onboarding (integration)', () => {
       result.professional.keycloakUserId,
     );
     expect(memberships.some((m) => m.role === 'professional')).toBe(true);
+
+    const profile = await ctx.repos.userProfiles.findByKeycloakUserId(
+      result.professional.keycloakUserId,
+    );
+    expect(profile).toMatchObject({ phone: '+573001112233', phoneVerified: false });
   });
 
   it('lista el directorio público solo con negocios activos', async () => {

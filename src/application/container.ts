@@ -104,6 +104,7 @@ export class AppServices {
       services: deps.repos.services,
       professionals: deps.repos.professionals,
       tenantUsers: deps.repos.tenantUsers,
+      userProfiles: deps.repos.userProfiles,
       identity: deps.identity,
     });
     this.catalog = new CatalogUseCases({

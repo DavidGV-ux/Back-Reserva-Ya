@@ -74,6 +74,10 @@ function makeOnboardingDeps(services: Service[] = []) {
       createOrUpdate: vi.fn(async () => {}),
       findByIdentity: vi.fn(async () => []),
     },
+    userProfiles: {
+      findByPhone: vi.fn(async () => null),
+      upsert: vi.fn(async (p) => p),
+    },
     identity: {
       provider: 'noop',
       ensureRealmRole: vi.fn(async () => {}),

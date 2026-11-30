@@ -16,6 +16,7 @@ async function main() {
     services: repos.services,
     professionals: repos.professionals,
     tenantUsers: repos.tenantUsers,
+    userProfiles: repos.userProfiles,
     identity: new NoopIdentityGateway(),
   });
   try {

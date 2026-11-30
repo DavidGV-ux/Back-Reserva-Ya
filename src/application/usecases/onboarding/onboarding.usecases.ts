@@ -13,8 +13,10 @@ import {
   ServiceRepository,
   TenantRepository,
   TenantUserRepository,
+  UserProfileRepository,
 } from '../../../domain/ports/repositories';
 import { IdentityGateway } from '../../../domain/ports/gateways';
+import { normalizePhoneE164 } from '../../../shared/phone';
 import { hexId, uuid } from '../../../shared/id';
 import { createHash, randomBytes } from 'node:crypto';
 
@@ -79,6 +81,7 @@ export class OnboardingUseCases {
       services: ServiceRepository;
       professionals: ProfessionalRepository;
       tenantUsers: TenantUserRepository;
+      userProfiles: UserProfileRepository;
       identity: IdentityGateway;
     },
   ) {}
@@ -338,6 +341,27 @@ export class OnboardingUseCases {
       syncedAt: new Date().toISOString(),
     };
     await this.deps.tenantUsers.createOrUpdate(membership);
+
+    // El invitado account nuevo arranca sin WhatsApp verificado: el front lo
+    // lleva a verificarlo antes de usar el panel. No tocamos perfiles ajenos.
+    const invitedPhone = normalizePhoneE164(input.phone);
+    if (!linkedExistingAccount && invitedPhone) {
+      const phoneDigits = invitedPhone.replace(/\D/g, '');
+      const byPhone = await this.deps.userProfiles.findByPhone(phoneDigits);
+      if (!byPhone || byPhone.keycloakUserId === sub) {
+        const now = new Date().toISOString();
+        await this.deps.userProfiles.upsert({
+          keycloakUserId: sub,
+          phone: invitedPhone,
+          phoneDigits,
+          name: professional.name,
+          email,
+          phoneVerified: false,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    }
 
     return {
       professional: {
