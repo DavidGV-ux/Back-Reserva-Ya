@@ -70,12 +70,19 @@ const blockSchema = z.object({
 });
 
 const inviteProfessionalSchema = z.object({
+  email: z.string().email(),
+  title: z.string().optional(),
+  serviceIds: z.array(z.string().min(1)).min(1),
+  weeklySchedule: z.record(z.string(), z.array(z.object({ start: z.string(), end: z.string() }))).optional(),
+});
+
+const createProfessionalSchema = z.object({
   name: professionalName,
-  lastName: z.string().max(80).optional(),
+  lastName: z.string().min(1).max(80),
+  email: z.string().email(),
+  phone: z.string().min(7),
   title: z.string().optional(),
   avatarUrl: z.string().optional(),
-  email: z.string().email(),
-  phone: z.string().optional(),
   serviceIds: z.array(z.string().min(1)).min(1),
   weeklySchedule: z.record(z.string(), z.array(z.object({ start: z.string(), end: z.string() }))).optional(),
 });
@@ -618,6 +625,31 @@ export function rolesRouter(services: AppServices, verifier: KeycloakVerifier): 
   );
 
   router.post(
+    '/owner/:tenantId/professionals/create',
+    requireAuth(verifier),
+    requireTenantHeader,
+    requireTenantMembership(services, ['owner']),
+    asyncRoute(async (req, res) => {
+      const parsed = createProfessionalSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new ValidationError('invalid create payload', { issues: parsed.error.issues });
+      }
+      const result = await services.onboarding.createProfessional({
+        actor: {
+          keycloakUserId: req.principal!.sub,
+          email: req.principal!.email,
+          name: req.principal!.name,
+          preferredUsername: req.principal!.preferredUsername,
+        },
+        tenantId: param(req, 'tenantId'),
+        professional: parsed.data,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(201).json(result);
+    }),
+  );
+
+  router.post(
     '/owner/:tenantId/professionals/invite',
     requireAuth(verifier),
     requireTenantHeader,
@@ -637,7 +669,6 @@ export function rolesRouter(services: AppServices, verifier: KeycloakVerifier): 
         tenantId: param(req, 'tenantId'),
         professional: parsed.data,
       });
-      res.setHeader('Cache-Control', 'no-store');
       res.status(201).json(result);
     }),
   );

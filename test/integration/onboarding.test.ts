@@ -118,12 +118,13 @@ describe('onboarding (integration)', () => {
     ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
   });
 
-  it('invita a un profesional con cuenta y membresía', async () => {
-    const result = await ctx.services.onboarding.inviteProfessional({
+  it('crea un profesional con cuenta nueva, clave temporal y membresía', async () => {
+    const result = await ctx.services.onboarding.createProfessional({
       actor: { keycloakUserId: 'kc-owner-1' },
       tenantId: 'salon-aurora',
       professional: {
-        name: 'Andrea Pérez',
+        name: 'Andrea',
+        lastName: 'Pérez',
         email: 'andrea@example.com',
         phone: '+57 300 111 2233',
         serviceIds: [service.id],
@@ -131,7 +132,7 @@ describe('onboarding (integration)', () => {
       },
     });
 
-    expect(result.linkedExistingAccount).toBe(false);
+    expect(result.temporaryPassword).toBeTruthy();
     expect(result.temporaryPassword).toBeTruthy();
     const prof = await ctx.repos.professionals.findByKeycloakUserId(
       'salon-aurora',
@@ -156,21 +157,24 @@ describe('onboarding (integration)', () => {
   it('invita a usuario ya registrado en su bandeja y lo da de alta al aceptar', async () => {
     const findByEmail = vi
       .spyOn(ctx.services.identity, 'findByEmail')
-      .mockResolvedValueOnce({ sub: 'kc-existing-pro', email: 'viejo@example.com' } as any);
+      .mockResolvedValueOnce({
+        sub: 'kc-existing-pro',
+        email: 'viejo@example.com',
+        username: 'viejo',
+        firstName: 'Viejo',
+        lastName: 'Profesional',
+      } as any);
     try {
       const result = await ctx.services.onboarding.inviteProfessional({
         actor: { keycloakUserId: 'kc-owner-1' },
         tenantId: 'salon-aurora',
         professional: {
-          name: 'Viejo',
-          lastName: 'Profesional',
           email: 'viejo@example.com',
           serviceIds: [service.id],
         },
       });
-      expect(result).toMatchObject({ linkedExistingAccount: true, invitation: { status: 'pending' } });
-      expect(result.temporaryPassword).toBeUndefined();
-      expect(result.professional).toBeUndefined();
+      expect(result.invitation.status).toBe('pending');
+      expect(result.name).toBe('Viejo Profesional');
       expect(
         await ctx.repos.professionals.findByKeycloakUserId('salon-aurora', 'kc-existing-pro'),
       ).toBeNull();

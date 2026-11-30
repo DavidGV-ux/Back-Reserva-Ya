@@ -29,6 +29,17 @@ export interface Actor {
   preferredUsername?: string;
 }
 
+type ProfessionalInput = {
+  name: string;
+  lastName?: string;
+  title?: string;
+  avatarUrl?: string;
+  serviceIds: string[];
+  email: string;
+  phone?: string;
+  weeklySchedule?: Record<string, Array<{ start: string; end: string }>>;
+};
+
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const normalizeTenantName = (name: string): string =>
@@ -248,42 +259,98 @@ export class OnboardingUseCases {
     return { status: (updated.status as 'archived' | 'deleted') ?? request.action };
   }
 
-  /**
-   * El dueño invita un profesional creándole cuenta de acceso (contraseña temporal),
-   * asignándole `ry_professional` y dándole de alta en el catálogo y la membresía.
-   */
-  async inviteProfessional(args: {
+  /** El dueño crea una cuenta nueva con clave temporal y verificación por WhatsApp. */
+  async createProfessional(args: {
     actor: Actor;
     tenantId: string;
-    professional: {
-      name: string;
-      lastName?: string;
-      title?: string;
-      avatarUrl?: string;
-      serviceIds: string[];
-      email: string;
-      phone?: string;
-      weeklySchedule?: Record<string, Array<{ start: string; end: string }>>;
-    };
+    professional: ProfessionalInput;
   }): Promise<{
-    professional?: {
+    professional: {
       id: string;
       tenantId: string;
       name: string;
       keycloakUserId: string;
     };
-    linkedExistingAccount: boolean;
-    temporaryPassword?: string;
-    invitation?: { id: string; status: 'pending' };
+    temporaryPassword: string;
   }> {
     const { tenantId, actor } = args;
     const input = args.professional;
     const email = input.email?.toLowerCase();
     if (!email?.includes('@')) {
-      throw new ValidationError('a valid email is required to invite a professional');
+      throw new ValidationError('a valid email is required to create a professional');
     }
-    if (!input.name?.trim()) {
-      throw new ValidationError('name is required');
+    if (!input.name?.trim()) throw new ValidationError('name is required');
+    if (!input.lastName?.trim()) throw new ValidationError('lastName is required');
+    if (!normalizePhoneE164(input.phone)) throw new ValidationError('phone is required');
+    if (!input.serviceIds.length) {
+      throw new ValidationError('at least one serviceId is required');
+    }
+    for (const sid of new Set(input.serviceIds)) {
+      const svc = await this.deps.services.findById(tenantId, sid);
+      if (!svc) throw new NotFoundError('Service', sid);
+    }
+
+    if (await this.deps.identity.findByEmail(email)) {
+      throw new ConflictError(
+        'ACCOUNT_ALREADY_EXISTS',
+        `${email} already has an account; invite it instead`,
+      );
+    }
+
+    // La clave temporal se devuelve una sola vez (no se guarda) y Keycloak
+    // obliga a cambiarla en el primer login.
+    const temporaryPassword = tempPassword();
+    const created = await this.deps.identity.createUser({
+      username: `ry-${randomBytes(4).toString('hex')}`,
+      email,
+      firstName: input.name.trim(),
+      lastName: input.lastName.trim(),
+      temporaryPassword,
+      requiredActions: ['UPDATE_PASSWORD'],
+    });
+    const professional = await this.linkProfessional({
+      tenantId,
+      keycloakUserId: created.sub,
+      name: `${input.name.trim()} ${input.lastName.trim()}`,
+      title: input.title,
+      avatarUrl: input.avatarUrl,
+      serviceIds: input.serviceIds,
+      weeklySchedule: input.weeklySchedule,
+      phone: input.phone,
+      actor: actor.keycloakUserId,
+    });
+
+    const invitedPhone = normalizePhoneE164(input.phone)!;
+    const phoneDigits = invitedPhone.replace(/\D/g, '');
+    const byPhone = await this.deps.userProfiles.findByPhone(phoneDigits);
+    if (!byPhone || byPhone.keycloakUserId === created.sub) {
+      const now = new Date().toISOString();
+      await this.deps.userProfiles.upsert({
+        keycloakUserId: created.sub,
+        phone: invitedPhone,
+        phoneDigits,
+        name: professional.name,
+        email,
+        phoneVerified: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    return { professional, temporaryPassword };
+  }
+
+  /** El dueño invita a una cuenta existente: sin clave, sin teléfono y sin alta anticipada. */
+  async inviteProfessional(args: {
+    actor: Actor;
+    tenantId: string;
+    professional: { email: string; title?: string; serviceIds: string[]; weeklySchedule?: Record<string, Array<{ start: string; end: string }>> };
+  }): Promise<{ invitation: { id: string; status: 'pending' }; name: string }> {
+    const { tenantId } = args;
+    const input = args.professional;
+    const email = input.email?.toLowerCase();
+    if (!email?.includes('@')) {
+      throw new ValidationError('a valid email is required to invite a professional');
     }
     if (!input.serviceIds.length) {
       throw new ValidationError('at least one serviceId is required');
@@ -293,82 +360,45 @@ export class OnboardingUseCases {
       if (!svc) throw new NotFoundError('Service', sid);
     }
 
-    const existingByEmail = await this.deps.identity.findByEmail(email);
-    const sub = existingByEmail?.sub;
-    if (sub) {
-      // El usuario ya tiene cuenta: no le creamos clave ni lo damos de alta
-      // sin su consentimiento. Le queda una invitación en su bandeja.
-      const alreadyLinked = await this.deps.professionals.findByKeycloakUserId(tenantId, sub);
-      if (alreadyLinked) {
-        throw new ConflictError(
-          'PROFESSIONAL_ALREADY_LINKED',
-          `A professional linked to ${email} already exists in tenant ${tenantId}`,
-        );
-      }
-      const pending = await this.deps.invitations.findPendingByUserAndTenant(sub, tenantId);
-      if (pending) {
-        return { linkedExistingAccount: true, invitation: { id: pending.id, status: 'pending' } };
-      }
-      const tenant = await this.deps.tenants.findById(tenantId);
-      const invitation: ProfessionalInvitation = {
-        id: uuid(),
-        tenantId,
-        businessName: tenant?.name ?? tenantId,
-        keycloakUserId: sub,
-        email,
-        name: input.name.trim(),
-        ...(input.title ? { title: input.title } : {}),
-        serviceIds: input.serviceIds,
-        ...(input.weeklySchedule ? { weeklySchedule: input.weeklySchedule } : {}),
-        status: 'pending',
-        createdAt: new Date().toISOString(),
-      };
-      await this.deps.invitations.create(invitation);
-      return { linkedExistingAccount: true, invitation: { id: invitation.id, status: 'pending' } };
+    const existing = await this.deps.identity.findByEmail(email);
+    if (!existing?.sub) {
+      throw new ConflictError(
+        'ACCOUNT_NOT_FOUND',
+        `${email} has no account; create the professional instead`,
+      );
     }
+    const sub = existing.sub;
+    const alreadyLinked = await this.deps.professionals.findByKeycloakUserId(tenantId, sub);
+    if (alreadyLinked) {
+      throw new ConflictError(
+        'PROFESSIONAL_ALREADY_LINKED',
+        `A professional linked to ${email} already exists in tenant ${tenantId}`,
+      );
+    }
+    const pending = await this.deps.invitations.findPendingByUserAndTenant(sub, tenantId);
+    if (pending) return { invitation: { id: pending.id, status: 'pending' }, name: this.invitationName(existing) };
 
-    // Cuenta nueva: la clave temporal se devuelve una sola vez (no se guarda)
-    // y Keycloak obliga a cambiarla en el primer login.
-    const temporaryPassword = tempPassword();
-    const created = await this.deps.identity.createUser({
-      username: `ry-${randomBytes(4).toString('hex')}`,
-      email,
-      firstName: input.name.trim(),
-      lastName: input.lastName?.trim() ?? '',
-      temporaryPassword,
-    });
-    const professional = await this.linkProfessional({
+    const tenant = await this.deps.tenants.findById(tenantId);
+    const invitation: ProfessionalInvitation = {
+      id: uuid(),
       tenantId,
-      keycloakUserId: created.sub,
-      name: `${input.name.trim()}${input.lastName?.trim() ? ` ${input.lastName.trim()}` : ''}`,
-      title: input.title,
-      avatarUrl: input.avatarUrl,
+      businessName: tenant?.name ?? tenantId,
+      keycloakUserId: sub,
+      email,
+      name: this.invitationName(existing),
+      ...(input.title ? { title: input.title } : {}),
       serviceIds: input.serviceIds,
-      weeklySchedule: input.weeklySchedule,
-      phone: input.phone,
-      actor: actor.keycloakUserId,
-    });
+      ...(input.weeklySchedule ? { weeklySchedule: input.weeklySchedule } : {}),
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    await this.deps.invitations.create(invitation);
+    return { invitation: { id: invitation.id, status: 'pending' }, name: invitation.name };
+  }
 
-    const invitedPhone = normalizePhoneE164(input.phone);
-    if (invitedPhone) {
-      const phoneDigits = invitedPhone.replace(/\D/g, '');
-      const byPhone = await this.deps.userProfiles.findByPhone(phoneDigits);
-      if (!byPhone || byPhone.keycloakUserId === created.sub) {
-        const now = new Date().toISOString();
-        await this.deps.userProfiles.upsert({
-          keycloakUserId: created.sub,
-          phone: invitedPhone,
-          phoneDigits,
-          name: professional.name,
-          email,
-          phoneVerified: false,
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
-    }
-
-    return { professional, linkedExistingAccount: false, temporaryPassword };
+  private invitationName(user: { firstName?: string; lastName?: string; username: string }): string {
+    const name = `${user.firstName ?? ''} ${user.lastName ?? ''}`.trim();
+    return name || user.username;
   }
 
   /** Bandeja del usuario: invitaciones pendientes o ya respondidas. */
