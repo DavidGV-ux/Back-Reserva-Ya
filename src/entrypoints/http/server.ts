@@ -100,13 +100,15 @@ export async function buildApp(boot: BootContext) {
   // Rate limiting estricto en auth
   app.use('/api/public/auth', authLimiter, authRouter(boot.services));
 
+  // Antes que publicRouter: si no, /:tenantId/appointments/:id/cancel captura
+  // la ruta interna del bot con tenantId="whatsapp" y exige Bearer.
+  app.use('/api/public/whatsapp', whatsappRouter(boot.services, boot.verifier));
   app.use('/api/public', publicRouter(boot.services, boot.verifier));
   app.use('/api/public', publicPaymentsRouter(boot.services));
   app.use('/api/onboarding', onboardingRouter(boot.services, boot.verifier));
   app.use('/api', rolesRouter(boot.services, boot.verifier));
   app.use('/api/admin', adminRouter(boot.services, boot.verifier));
   app.use('/api/webhooks', webhookRouter(boot.services));
-  app.use('/api/public/whatsapp', whatsappRouter(boot.services, boot.verifier));
 
   app.use(notFoundHandler);
   app.use(errorHandler);
