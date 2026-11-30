@@ -191,15 +191,22 @@ describe('RY-WHATSAPP-CANCEL', () => {
 });
 
 describe('RY-WHATSAPP-CANCEL-WINDOW', () => {
-  function usecaseFor(startTime: string) {
+  function usecaseFor(startTime: string, appt = appointment(startTime)) {
     const updateStatus = vi.fn().mockImplementation(async (_t: string, _id: string, _v: number, patch: unknown) => ({
-      ...appointment(startTime),
+      ...appt,
       ...patch,
     }));
+    const findById = vi.fn().mockResolvedValue({
+      id: 'tx-charge',
+      operation: 'charge',
+      status: 'approved',
+      providerTransactionId: 'provider-charge',
+    });
     const repos = {
-      appointments: { findById: vi.fn().mockResolvedValue(appointment(startTime)) },
+      appointments: { findById: vi.fn().mockResolvedValue(appt) },
       tenants: { findById: vi.fn().mockResolvedValue(tenant()) },
       timeSlots: { findByAppointment: vi.fn().mockResolvedValue([]) },
+      paymentTransactions: { findById, findByInternalReference: vi.fn().mockResolvedValue(null) },
     };
     const uow = {
       withTransaction: vi.fn().mockImplementation(async (fn: (tx: unknown) => unknown) =>
@@ -215,7 +222,7 @@ describe('RY-WHATSAPP-CANCEL-WINDOW', () => {
       createRefund: vi.fn().mockResolvedValue({ providerTransactionId: 'refund-1' }),
     };
     const usecases = new BookingUseCases(repos as never, uow as never, gateway as never);
-    return { usecases, updateStatus };
+    return { usecases, updateStatus, gateway, findById };
   }
 
   it('dentro de la ventana cancela por teléfono aunque la cita no tenga clientId', async () => {
@@ -248,5 +255,27 @@ describe('RY-WHATSAPP-CANCEL-WINDOW', () => {
       }),
     ).rejects.toMatchObject({ code: 'OUTSIDE_CANCELLATION_WINDOW' });
     expect(updateStatus).not.toHaveBeenCalled();
+  });
+
+  it('reembolsa con el cobro aprobado cuando la referencia del anticipo quedó pendiente', async () => {
+    const appt = appointment(new Date(Date.now() + 48 * 3600_000).toISOString());
+    appt.paymentReference = 'RSV-WSP';
+    appt.latestPaymentTransactionId = 'tx-charge';
+    const { usecases, gateway, findById } = usecaseFor(appt.startTime, appt);
+
+    await usecases.cancelAppointment({
+      tenantId: TENANT_ID,
+      appointmentId: APPOINTMENT_ID,
+      requestedBy: 'client',
+      actor: PHONE,
+      clientPhone: PHONE,
+      destination: 'original',
+      requireRefundEligible: true,
+    });
+
+    expect(findById).toHaveBeenCalledWith(TENANT_ID, 'tx-charge');
+    expect(gateway.createRefund).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: { providerTransactionId: 'provider-charge' } }),
+    );
   });
 });

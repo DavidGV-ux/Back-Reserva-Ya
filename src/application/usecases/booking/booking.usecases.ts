@@ -488,9 +488,13 @@ export class BookingUseCases {
     const destination = input.destination ?? 'original';
     let refundTransactionId: string | undefined;
     if (decision.refundAmount > 0 && destination === 'original') {
-      const original = appointment.paymentReference
-        ? await this.repos.paymentTransactions.findByInternalReference(input.tenantId, appointment.paymentReference)
-        : null;
+      // El anticipo puede quedar como sesión pendiente; el cobro real está en
+      // latestPaymentTransactionId (por ejemplo, el pago completo del bot).
+      const original = appointment.latestPaymentTransactionId
+        ? await this.repos.paymentTransactions.findById(input.tenantId, appointment.latestPaymentTransactionId)
+        : appointment.paymentReference
+          ? await this.repos.paymentTransactions.findByInternalReference(input.tenantId, appointment.paymentReference)
+          : null;
       const refund = await this.gateway.createRefund({
         tenantId: input.tenantId,
         appointmentId: appointment.id,
