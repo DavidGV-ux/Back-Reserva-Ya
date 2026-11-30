@@ -77,6 +77,7 @@ function statusFor(code: string): number {
     case 'TENANT_ALREADY_HAS_OWNER':
     case 'TENANT_NAME_TAKEN':
     case 'EMAIL_TAKEN':
+    case 'PHONE_TAKEN':
       return 409;
     case 'EMAIL_REQUIRED':
     case 'EMAIL_SEND_FAILED':

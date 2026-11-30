@@ -231,6 +231,24 @@ describe('ProfileUseCases — reintento de registro (bucle de verificación)', (
     expect((row as any).verificationAttempts ?? 0).toBeLessThan(5);
   });
 
+  it('resend-code no permite cambiar a un teléfono ya verificado por otra cuenta', async () => {
+    await profiles.upsert({
+      keycloakUserId: 'otro',
+      phone: '+573007778899',
+      phoneDigits: '573007778899',
+      name: 'Otro',
+      phoneVerified: true,
+      updatedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+    });
+    const first = await usecases.requestCode(baseInput);
+
+    await expect(
+      usecases.resendCode({ id: first.id, phone: '+573007778899' }),
+    ).rejects.toMatchObject({ code: 'PHONE_TAKEN' });
+    expect(await pendings.findByPhone('573001112233')).toBeTruthy();
+  });
+
   it('un pending ya verificado acepta reenviar el código por WhatsApp y completa sin error de código', async () => {
     const first = await usecases.requestCode(baseInput);
     await usecases.verifyCodeById({ id: first.id, code: first.code });
