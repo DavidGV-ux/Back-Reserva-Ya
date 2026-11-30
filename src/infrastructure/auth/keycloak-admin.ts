@@ -265,4 +265,17 @@ export class KeycloakAdminGateway implements IdentityGateway {
       throw new Error(`Identity provider verification email failed (${res.status})`);
     }
   }
+
+  async resetPassword(sub: string, password: string): Promise<void> {
+    const path = await this.userPath(sub);
+    if (!path) throw new Error(`Identity provider user ${sub} not found`);
+    const res = await this.request('PUT', `${path}/reset-password`, {
+      type: 'password',
+      value: password,
+      temporary: false,
+    });
+    if (!res.ok && res.status !== 204) {
+      throw new Error(`Identity provider password reset failed (${res.status})`);
+    }
+  }
 }

@@ -47,6 +47,7 @@ export class NoopIdentityGateway implements IdentityGateway {
   async sendVerifyEmail(_sub: string, redirectUri: string): Promise<void> {
     this.sentVerifyEmails.push(redirectUri);
   }
+  async resetPassword(): Promise<void> {}
 }
 
 export interface TestDb {

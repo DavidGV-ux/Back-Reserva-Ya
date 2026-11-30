@@ -17,6 +17,15 @@ import { z } from 'zod';
  * 3. POST /verify-phone -> solo finaliza el registro ya verificado por el bot,
  *    creando el usuario en Keycloak + user_profiles.
  */
+const passwordSchema = z
+  .string()
+  .min(8, 'password too short')
+  .max(72, 'password too long')
+  .refine((v) => /[a-z]/.test(v), 'password must contain a lowercase letter')
+  .refine((v) => /[A-Z]/.test(v), 'password must contain an uppercase letter')
+  .refine((v) => /\d/.test(v), 'password must contain a digit')
+  .refine((v) => /[^A-Za-z0-9]/.test(v), 'password must contain a special character');
+
 const registerSchema = z
   .object({
     firstName: z.string().trim().min(2, 'first name too short').max(60, 'first name too long').refine((v) => !/\d/.test(v), 'first name must not contain digits').refine((v) => !/[<>]/.test(v) && !/<[a-z]/i.test(v), 'first name must not contain HTML'),
@@ -26,14 +35,7 @@ const registerSchema = z
     city: z.string().trim().max(80, 'city too long').optional().refine((v) => !v || !/\d/.test(v), 'city must not contain digits').refine((v) => !v || (!/[<>]/.test(v) && !/<[a-z]/i.test(v)), 'city must not contain HTML'),
     // Muestra la política real del realm de Keycloak para no crear un pending
     // que después no se puede completar con un 400 opaco.
-    password: z
-      .string()
-      .min(8, 'password too short')
-      .max(72, 'password too long')
-      .refine((v) => /[a-z]/.test(v), 'password must contain a lowercase letter')
-      .refine((v) => /[A-Z]/.test(v), 'password must contain an uppercase letter')
-      .refine((v) => /\d/.test(v), 'password must contain a digit')
-      .refine((v) => /[^A-Za-z0-9]/.test(v), 'password must contain a special character'),
+    password: passwordSchema,
     confirmPassword: z.string(),
     habeasDataConsent: z.literal(true),
   })
@@ -51,16 +53,42 @@ const resendCodeSchema = z.object({
   phone: z.string().optional(),
 });
 
+const resetPhoneSchema = z
+  .string()
+  .trim()
+  .min(7, 'phone too short')
+  .max(20, 'phone too long')
+  .regex(/^[+\d\s()-]{7,20}$/, 'phone must contain only digits');
+
+const resetRequestSchema = z.object({ phone: resetPhoneSchema });
+
+const resetVerifySchema = z.object({
+  phone: resetPhoneSchema,
+  code: z.string().regex(/^\d{6}$/),
+});
+
+const resetConfirmSchema = z
+  .object({
+    phone: resetPhoneSchema,
+    code: z.string().regex(/^\d{6}$/),
+    password: passwordSchema,
+    confirmPassword: z.string(),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: 'passwords do not match',
+    path: ['confirmPassword'],
+  });
+
 /** Rate limit ligero en memoria (defensa básica contra spam en un endpoint público). */
 const RATE_WINDOW_MS = 60 * 60 * 1000;
 const RATE_LIMIT = 20; // intentos por IP por ventana
 const attempts = new Map<string, { count: number; resetAt: number }>();
 
-function isRateLimited(ip: string): boolean {
+function isRateLimited(key: string): boolean {
   const now = Date.now();
-  const record = attempts.get(ip);
+  const record = attempts.get(key);
   if (!record || record.resetAt <= now) {
-    attempts.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
+    attempts.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS });
     return false;
   }
   record.count += 1;
@@ -75,7 +103,7 @@ export function authRouter(services: AppServices): Router {
     '/register',
     asyncRoute(async (req, res) => {
       const ip = req.ip ?? 'unknown';
-      if (isRateLimited(ip)) {
+      if (isRateLimited(`register:${ip}`)) {
         res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'too many attempts' } });
         return;
       }
@@ -210,6 +238,69 @@ export function authRouter(services: AppServices): Router {
         verificationToken: result.verificationToken,
         retryAfterSeconds: result.retryAfterSeconds,
       });
+    }),
+  );
+
+  // --- Recuperación de contraseña: código por WhatsApp al número verificado ---
+  const checkResetRate = (req: import('express').Request, res: import('express').Response): boolean => {
+    if (!isRateLimited(`reset:${req.ip ?? 'unknown'}`)) return false;
+    res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'too many attempts' } });
+    return true;
+  };
+
+  router.post(
+    '/password-reset/request',
+    asyncRoute(async (req, res) => {
+      if (checkResetRate(req, res)) return;
+      const parsed = resetRequestSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw new ValidationError('invalid phone', {
+          issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+        });
+      }
+      res.json(await services.profile.requestPasswordReset(parsed.data.phone));
+    }),
+  );
+
+  router.post(
+    '/password-reset/verify',
+    asyncRoute(async (req, res) => {
+      if (checkResetRate(req, res)) return;
+      const parsed = resetVerifySchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw new ValidationError('invalid verification payload', {
+          issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+        });
+      }
+      res.json(await services.profile.verifyPasswordResetCode(parsed.data));
+    }),
+  );
+
+  router.post(
+    '/password-reset/confirm',
+    asyncRoute(async (req, res) => {
+      if (checkResetRate(req, res)) return;
+      const parsed = resetConfirmSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw new ValidationError('invalid password reset payload', {
+          issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+        });
+      }
+      const { phone, code, password } = parsed.data;
+      try {
+        await services.profile.confirmPasswordReset({
+          phone,
+          code,
+          password,
+          identity: {
+            resetPassword: (sub, value) => services.identity.resetPassword(sub, value),
+          },
+        });
+      } catch (err) {
+        if (err instanceof ValidationError) throw err;
+        throw new ValidationError('password was rejected', { code: 'PASSWORD_REJECTED' });
+      }
+      res.json({ ok: true });
     }),
   );
 
