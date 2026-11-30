@@ -72,6 +72,7 @@ function statusFor(code: string): number {
     case 'TENANT_CONFLICT':
     case 'TENANT_NOT_ACTIVE':
     case 'APPOINTMENT_TERMINAL':
+    case 'OUTSIDE_CANCELLATION_WINDOW':
     case 'KEYCLOAK_USER_LINKED':
     case 'PLAN_EXISTS':
     case 'TENANT_ALREADY_HAS_OWNER':
