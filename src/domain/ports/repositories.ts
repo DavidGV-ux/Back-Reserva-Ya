@@ -7,6 +7,7 @@ import { Plan, Tenant, TenantLifecycleRequest, TenantLifecycleStatus } from '../
 import { PlatformUser, TenantUser } from '../entities/notifications';
 import { UserProfile } from '../entities/profile';
 import { PendingRegistration } from '../entities/pending-registration';
+import { RefundCase } from '../entities/refund-cases';
 import { AppointmentStatus, NotificationChannel, NotificationType, SlotOccupation } from '../entities/types';
 
 export interface Page<T> {
@@ -234,6 +235,20 @@ export interface PendingRegistrationRepository {
   markAsVerified(id: string): Promise<void>;
   markCompleted(id: string, data: { keycloakUserId: string; completedAt: string }): Promise<void>;
   incrementAttempts(id: string, attempts: number): Promise<void>;
+}
+
+export interface RefundCaseRepository {
+  findById(tenantId: string, id: string): Promise<RefundCase | null>;
+  findByAppointment(tenantId: string, appointmentId: string): Promise<RefundCase[]>;
+  listByTenant(tenantId: string): Promise<RefundCase[]>;
+  create(refundCase: RefundCase, actor: string): Promise<RefundCase>;
+  update(
+    tenantId: string,
+    id: string,
+    expectedVersion: number,
+    patch: Partial<Omit<RefundCase, 'id' | 'tenantId' | 'version'>>,
+    actor: string,
+  ): Promise<RefundCase>;
 }
 
 export interface AuditLogRepository {

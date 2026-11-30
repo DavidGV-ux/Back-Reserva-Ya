@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { TENANT_CATEGORIES } from '../../../domain/entities';
 import { SETTLEMENT_REASON_LABELS, SettlementRow } from '../../../domain/rules/settlement-rules';
 import { param } from './params';
+import { adminRefundDecisionSchema } from './refund-schemas';
 
 function dayQuery(req: Request, key: string): string | undefined {
   const value = req.query[key];
@@ -183,6 +184,47 @@ export function adminRouter(services: AppServices, verifier: KeycloakVerifier): 
           : undefined,
       });
       res.status(201).json(tenant);
+    }),
+  );
+
+  router.get(
+    '/tenants/:tenantId/refund-cases',
+    requireAuth(verifier),
+    requirePlatformAdmin(services),
+    asyncRoute(async (req, res) => {
+      res.json(await services.refundCases.listForAdmin(param(req, 'tenantId')));
+    }),
+  );
+
+  router.get(
+    '/tenants/:tenantId/refund-cases/:caseId',
+    requireAuth(verifier),
+    requirePlatformAdmin(services),
+    asyncRoute(async (req, res) => {
+      res.json(
+        await services.refundCases.getForAdmin(param(req, 'tenantId'), param(req, 'caseId')),
+      );
+    }),
+  );
+
+  router.post(
+    '/tenants/:tenantId/refund-cases/:caseId/decision',
+    requireAuth(verifier),
+    requirePlatformAdmin(services),
+    asyncRoute(async (req, res) => {
+      const parsed = adminRefundDecisionSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new ValidationError('invalid refund decision payload', { issues: parsed.error.issues });
+      }
+      res.json(
+        await services.refundCases.decideAsAdmin({
+          tenantId: param(req, 'tenantId'),
+          caseId: param(req, 'caseId'),
+          approve: parsed.data.approve,
+          note: parsed.data.note,
+          actor: req.principal!.sub,
+        }),
+      );
     }),
   );
 
