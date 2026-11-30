@@ -14,6 +14,7 @@ import {
   buildLedgerForRejectedPayment,
   buildLedgerForRefund,
 } from '../../../domain/rules/payments-rules';
+import { HOLD_TTL_MS } from '../../../domain/rules/payment-hold';
 import { hexId } from '../../../shared/id';
 import { NotificationsUseCases } from '../notifications/notifications.usecases';
 
@@ -315,7 +316,7 @@ export class PaymentsUseCases {
         failed += 1;
         continue;
       }
-      const timeoutMs = tenant.settings.paymentTimeoutMinutes * 60_000;
+      const timeoutMs = HOLD_TTL_MS;
       const createdMs = new Date(appt.createdAt ?? appt.startTime).getTime();
       if (!Number.isFinite(createdMs) || nowMs - createdMs < timeoutMs) {
         skipped += 1;

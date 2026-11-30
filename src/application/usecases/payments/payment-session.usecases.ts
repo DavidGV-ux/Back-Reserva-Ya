@@ -9,6 +9,7 @@ import {
   TenantRepository,
 } from '../../../domain/ports/repositories';
 import { UnitOfWork } from '../../../domain/ports/unit-of-work';
+import { HOLD_TTL_MS } from '../../../domain/rules/payment-hold';
 import { hexId } from '../../../shared/id';
 
 export type PaymentMode = 'advance' | 'full';
@@ -96,8 +97,13 @@ export class PaymentSessionUseCases {
         : { amountInCents: built.amountInCents }),
     };
 
-    const timeoutMs = tenant.settings.paymentTimeoutMinutes * 60_000;
-    const expiresAtMs = nowMs + timeoutMs;
+    const createdMs = new Date(appointment.createdAt ?? appointment.startTime).getTime();
+    if (Number.isFinite(createdMs) && nowMs - createdMs >= HOLD_TTL_MS) {
+      throw new ConflictError('SESSION_EXPIRED', 'payment hold has expired');
+    }
+    const expiresAtMs = Number.isFinite(createdMs)
+      ? Math.min(nowMs + HOLD_TTL_MS, createdMs + HOLD_TTL_MS)
+      : nowMs + HOLD_TTL_MS;
     const token = this.sign({ tenantId: tenant.tenantId, appointmentId: appointment.id, mode, exp: expiresAtMs });
 
     return {

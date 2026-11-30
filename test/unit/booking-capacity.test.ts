@@ -31,44 +31,23 @@ function tenant(category: Tenant['category'], settings: Partial<Tenant['settings
 }
 
 describe('resolveBookingPolicy', () => {
-  it('usa capacidad compartida por defecto en cafés y restaurantes', () => {
-    expect(resolveBookingPolicy(tenant('bars_cafes'))).toEqual({
-      mode: 'capacity',
-      capacityPerSlot: 20,
-    });
-    expect(resolveBookingPolicy(tenant('food'))).toEqual({
-      mode: 'capacity',
-      capacityPerSlot: 20,
-    });
+  it('reserva una sola cita por profesional y franja en cualquier categoría', () => {
+    for (const category of ['bars_cafes', 'food', 'beauty', 'health', 'home'] as const) {
+      expect(resolveBookingPolicy(tenant(category))).toEqual({
+        mode: 'exclusive',
+        capacityPerSlot: 1,
+      });
+    }
   });
 
-  it('mantiene exclusividad en barberías, salud y servicios personales', () => {
-    expect(resolveBookingPolicy(tenant('beauty'))).toEqual({
-      mode: 'exclusive',
-      capacityPerSlot: 1,
-    });
-    expect(resolveBookingPolicy(tenant('health'))).toEqual({
-      mode: 'exclusive',
-      capacityPerSlot: 1,
-    });
-    expect(resolveBookingPolicy(tenant('home'))).toEqual({
-      mode: 'exclusive',
-      capacityPerSlot: 1,
-    });
-  });
-
-  it('permite sobreescribir el modo y el aforo por tenant', () => {
-    expect(resolveBookingPolicy(tenant('bars_cafes', { bookingMode: 'exclusive' }))).toEqual({
-      mode: 'exclusive',
-      capacityPerSlot: 1,
-    });
-    expect(resolveBookingPolicy(tenant('beauty', { bookingMode: 'capacity', capacityPerSlot: 4 }))).toEqual({
-      mode: 'capacity',
-      capacityPerSlot: 4,
-    });
-    expect(resolveBookingPolicy(tenant('food', { capacityPerSlot: 0 }))).toEqual({
-      mode: 'capacity',
-      capacityPerSlot: 20,
-    });
+  it('ignora bookingMode y aforo configurados porque un horario nunca se comparte', () => {
+    expect(
+      resolveBookingPolicy(
+        tenant('bars_cafes', { bookingMode: 'capacity', capacityPerSlot: 20 }),
+      ),
+    ).toEqual({ mode: 'exclusive', capacityPerSlot: 1 });
+    expect(
+      resolveBookingPolicy(tenant('beauty', { bookingMode: 'capacity', capacityPerSlot: 4 })),
+    ).toEqual({ mode: 'exclusive', capacityPerSlot: 1 });
   });
 });

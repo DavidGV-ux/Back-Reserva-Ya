@@ -35,10 +35,11 @@ functions:
     timeout: 60
     memorySize: 512
 
+  # Cada minuto para que el hold de 10 min se libere a lo sumo al minuto 11.
   expire-pending-payments:
     handler: dist-lambda/scheduled.expiredPaymentsHandler
     events:
-      - schedule: rate(5 minutes)
+      - schedule: rate(1 minute)
     timeout: 60
     memorySize: 256
 
