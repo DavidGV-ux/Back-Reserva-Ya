@@ -154,6 +154,33 @@ describe('onboarding (integration)', () => {
     expect(profile).toMatchObject({ phone: '+573001112233', phoneVerified: false });
   });
 
+  it('rechaza crear profesional con un teléfono ya registrado por otra cuenta', async () => {
+    const now = new Date().toISOString();
+    await ctx.repos.userProfiles.upsert({
+      keycloakUserId: 'kc-otro-verificado',
+      phone: '+573007776655',
+      phoneDigits: '573007776655',
+      phoneVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await expect(
+      ctx.services.onboarding.createProfessional({
+        actor: { keycloakUserId: 'kc-owner-1' },
+        tenantId: 'salon-aurora',
+        professional: {
+          name: 'Carla',
+          lastName: 'Ruiz',
+          email: 'carla@example.com',
+          phone: '+57 300 777 6655',
+          serviceIds: [service.id],
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'PHONE_TAKEN' });
+    expect(await ctx.services.identity.findByEmail('carla@example.com')).toBeNull();
+  });
+
   it('invita a usuario ya registrado en su bandeja y lo da de alta al aceptar', async () => {
     const findByEmail = vi
       .spyOn(ctx.services.identity, 'findByEmail')

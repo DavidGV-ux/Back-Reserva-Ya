@@ -90,6 +90,17 @@ describe('ProfileUseCases — reintento de registro (bucle de verificación)', (
     usecases = new ProfileUseCases({ userProfiles: profiles, pendingRegistrations: pendings as any });
   });
 
+  it('guarda un teléfono nuevo como pendiente de verificación', async () => {
+    const saved = await usecases.save({
+      keycloakUserId: 'kc-nuevo',
+      phone: '+57 300 111 2233',
+      city: 'Tunja',
+    });
+
+    expect(saved.phoneVerified).toBe(false);
+    expect((await usecases.get('kc-nuevo'))?.phoneVerified).toBe(false);
+  });
+
   it('permite reintentar el registro con los mismos datos sin cooldown y conserva el id', async () => {
     const first = await usecases.requestCode(baseInput);
     // Sin esperar cooldown: segundo intento inmediato.

@@ -297,6 +297,13 @@ export class OnboardingUseCases {
       );
     }
 
+    const invitedPhone = normalizePhoneE164(input.phone)!;
+    const phoneDigits = invitedPhone.replace(/\D/g, '');
+    const byPhone = await this.deps.userProfiles.findByPhone(phoneDigits);
+    if (byPhone) {
+      throw new ConflictError('PHONE_TAKEN', `${invitedPhone} is already registered`);
+    }
+
     // La clave temporal se devuelve una sola vez (no se guarda) y Keycloak
     // obliga a cambiarla en el primer login.
     const temporaryPassword = tempPassword();
@@ -320,22 +327,17 @@ export class OnboardingUseCases {
       actor: actor.keycloakUserId,
     });
 
-    const invitedPhone = normalizePhoneE164(input.phone)!;
-    const phoneDigits = invitedPhone.replace(/\D/g, '');
-    const byPhone = await this.deps.userProfiles.findByPhone(phoneDigits);
-    if (!byPhone || byPhone.keycloakUserId === created.sub) {
-      const now = new Date().toISOString();
-      await this.deps.userProfiles.upsert({
-        keycloakUserId: created.sub,
-        phone: invitedPhone,
-        phoneDigits,
-        name: professional.name,
-        email,
-        phoneVerified: false,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
+    const now = new Date().toISOString();
+    await this.deps.userProfiles.upsert({
+      keycloakUserId: created.sub,
+      phone: invitedPhone,
+      phoneDigits,
+      name: professional.name,
+      email,
+      phoneVerified: false,
+      createdAt: now,
+      updatedAt: now,
+    });
 
     return { professional, temporaryPassword };
   }
