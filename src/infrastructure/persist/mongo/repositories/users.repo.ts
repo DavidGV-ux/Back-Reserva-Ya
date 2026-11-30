@@ -220,6 +220,11 @@ export class PendingRegistrationMongoRepository implements PendingRegistrationRe
           code_hash: registration.codeHash,
           code_expires_at: new Date(registration.codeExpiresAt),
           updated_at: new Date(),
+          // El cambio de teléfono de un usuario autenticado debe conservar su
+          // dueño para que verify-code no intente crear otra cuenta.
+          ...(registration.keycloakUserId
+            ? { keycloak_user_id: registration.keycloakUserId }
+            : {}),
         },
         $setOnInsert: {
           created_at: new Date(registration.createdAt),

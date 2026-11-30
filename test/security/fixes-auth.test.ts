@@ -372,6 +372,7 @@ describe('RY-PENDING-PLAINTEXT-PASSWORD — secreto cifrado en reposo', () => {
       city: 'Tunja',
       password: 'secreta123',
       passwordEncrypted: 'iv:tag:cipher',
+      keycloakUserId: 'user-owner',
       code: '123456',
       codeHash: createHash('sha256').update('123456').digest('hex'),
       codeExpiresAt: new Date(Date.now() + 60_000).toISOString(),
@@ -384,6 +385,7 @@ describe('RY-PENDING-PLAINTEXT-PASSWORD — secreto cifrado en reposo', () => {
     expect(set).not.toHaveProperty('code');
     expect(set).not.toHaveProperty('password');
     expect(set.password_encrypted).toBe('iv:tag:cipher');
+    expect(set.keycloak_user_id).toBe('user-owner');
     expect(JSON.stringify(set)).not.toContain('secreta123');
     expect(set.code_hash).toBeTruthy();
   });
