@@ -22,6 +22,7 @@ import { applyCancellationPolicy, buildCancellation } from '../../../domain/rule
 import { weeklyScheduleForDay } from '../../../domain/rules/availability-rules';
 import { resolveBookingPolicy } from '../../../domain/rules/booking-capacity';
 import { utcLocalStartMs } from '../../../shared/timezone';
+import { normalizePhoneE164 } from '../../../shared/phone';
 import { hexId, reference, uuid } from '../../../shared/id';
 import { CancellationRequestedBy, AppointmentStatus } from '../../../domain/entities/types';
 import { NotificationsUseCases } from '../notifications/notifications.usecases';
@@ -438,13 +439,24 @@ export class BookingUseCases {
     destination?: RefundDestination;
     /** Datos bancarios cifrados en el caso cuando el destino es otra cuenta. */
     bank?: RefundBankInput;
+    /** El bot solo cancela dentro de la ventana con devolución; fuera de ella se solicita desde la plataforma. */
+    requireRefundEligible?: boolean;
+    /** Alternativa de propiedad para citas creadas por WhatsApp, que no tienen clientId. */
+    clientPhone?: string;
   }): Promise<Appointment> {
     const appointment = await this.repos.appointments.findById(input.tenantId, input.appointmentId);
     if (!appointment) throw new NotFoundError('Appointment', input.appointmentId);
     if (input.professionalId && appointment.professionalId !== input.professionalId) {
       throw new ForbiddenError('appointment does not belong to this professional');
     }
-    if (input.requestedBy === 'client' && appointment.clientInfo?.clientId !== input.actor) {
+    const phoneMatch = input.clientPhone
+      ? appointment.clientInfo?.phone === (normalizePhoneE164(input.clientPhone) ?? input.clientPhone)
+      : false;
+    if (
+      input.requestedBy === 'client' &&
+      appointment.clientInfo?.clientId !== input.actor &&
+      !phoneMatch
+    ) {
       throw new ForbiddenError('appointment does not belong to the caller');
     }
     if (['cancelled', 'completed', 'no_show', 'expired'].includes(appointment.status)) {
@@ -469,6 +481,9 @@ export class BookingUseCases {
       processingFeeRate: 0,
       refundRateWithinWindow: 1,
     });
+    if (input.requireRefundEligible && decision.refundAmount <= 0) {
+      throw new ConflictError('OUTSIDE_CANCELLATION_WINDOW', 'cancellation requires refund eligibility');
+    }
 
     const destination = input.destination ?? 'original';
     let refundTransactionId: string | undefined;

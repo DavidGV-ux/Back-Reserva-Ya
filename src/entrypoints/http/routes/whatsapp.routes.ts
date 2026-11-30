@@ -4,6 +4,7 @@ import { AppServices } from '../../../application/container';
 import { ForbiddenError, ValidationError } from '../../../shared/errors';
 import { asyncRoute } from '../middleware/errors';
 import { KeycloakVerifier } from '../../../infrastructure/auth/keycloak';
+import { param } from './params';
 import { z } from 'zod';
 
 /**
@@ -22,6 +23,65 @@ export function whatsappRouter(services: AppServices, verifier: KeycloakVerifier
       }
       const identity = await services.whatsapp.resolveByPhone(req.query.phone);
       res.json(identity);
+    }),
+  );
+
+  // Historial para el bot: el cliente no tiene sesión en WhatsApp, así que la
+  // identidad se valida con el secreto interno y el teléfono de la conversación.
+  router.get(
+    '/appointments',
+    asyncRoute(async (req, res) => {
+      assertWhatsappBotSecret(req.headers);
+      if (typeof req.query.phone !== 'string' || !req.query.phone) {
+        throw new ValidationError('phone query param is required');
+      }
+      const tenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
+      const appointments = await services.history.historyByClient({ tenantId, phone: req.query.phone });
+      res.json(appointments);
+    }),
+  );
+
+  const botCancelSchema = z.object({
+    phone: z.string().min(1),
+    reason: z.string().trim().max(500).optional(),
+  });
+
+  // Misma regla que la plataforma: dentro de la ventana cancela, libera el slot,
+  // solicita la devolución al método original y notifica. Fuera de ventana el
+  // bot no cancela: la devolución "con estudio" se pide desde la plataforma.
+  router.post(
+    '/appointments/:appointmentId/cancel',
+    asyncRoute(async (req, res) => {
+      assertWhatsappBotSecret(req.headers);
+      const parsed = botCancelSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw new ValidationError('invalid bot cancellation payload', { issues: parsed.error.issues });
+      }
+      if (typeof req.query.tenantId !== 'string' || !req.query.tenantId) {
+        throw new ValidationError('tenantId query param is required');
+      }
+      const tenantId = req.query.tenantId;
+      const appointmentId = param(req, 'appointmentId');
+      const identity = await services.whatsapp.resolveByPhone(parsed.data.phone);
+      if (identity.role !== 'client') {
+        throw new ForbiddenError('phone does not belong to a client');
+      }
+      const history = await services.history.historyByClient({ tenantId, phone: parsed.data.phone });
+      const owned = history.find((a) => a.id === appointmentId);
+      if (!owned) {
+        throw new ForbiddenError('appointment does not belong to the caller');
+      }
+      const cancelled = await services.booking.cancelAppointment({
+        tenantId,
+        appointmentId,
+        requestedBy: 'client',
+        reason: parsed.data.reason,
+        destination: 'original',
+        requireRefundEligible: true,
+        clientPhone: parsed.data.phone,
+        actor: owned.clientInfo?.clientId ?? parsed.data.phone,
+      });
+      res.json(cancelled);
     }),
   );
 
