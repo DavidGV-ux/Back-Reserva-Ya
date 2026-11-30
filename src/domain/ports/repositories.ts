@@ -5,6 +5,7 @@ import { LedgerEntry, PaymentTransaction } from '../entities/payments';
 import { Notification } from '../entities/notifications';
 import { Plan, Tenant, TenantLifecycleRequest, TenantLifecycleStatus } from '../entities/tenant';
 import { PlatformUser, TenantUser } from '../entities/notifications';
+import { ProfessionalInvitation } from '../entities/invitations';
 import { UserProfile } from '../entities/profile';
 import { PendingRegistration } from '../entities/pending-registration';
 import { RefundCase } from '../entities/refund-cases';
@@ -223,6 +224,17 @@ export interface UserProfileRepository {
   findByVerificationToken(token: string): Promise<UserProfile | null>;
   upsert(profile: UserProfile): Promise<UserProfile>;
   deleteByKeycloakUserId(keycloakUserId: string): Promise<boolean>;
+}
+
+export interface ProfessionalInvitationRepository {
+  create(invitation: ProfessionalInvitation): Promise<ProfessionalInvitation>;
+  findById(id: string): Promise<ProfessionalInvitation | null>;
+  findPendingByUserAndTenant(
+    keycloakUserId: string,
+    tenantId: string,
+  ): Promise<ProfessionalInvitation | null>;
+  listByUser(keycloakUserId: string): Promise<ProfessionalInvitation[]>;
+  save(invitation: ProfessionalInvitation): Promise<ProfessionalInvitation>;
 }
 
 export interface PendingRegistrationRepository {

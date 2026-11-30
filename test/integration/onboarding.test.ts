@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { testDb, TestDb, NoopIdentityGateway } from '../helpers/mongo';
 import { hexId } from '../../src/shared/id';
 import { Plan, Service } from '../../src/domain/entities';
@@ -125,6 +125,7 @@ describe('onboarding (integration)', () => {
       professional: {
         name: 'Andrea Pérez',
         email: 'andrea@example.com',
+        phone: '+57 300 111 2233',
         serviceIds: [service.id],
         weeklySchedule: { monday: [{ start: '09:00', end: '17:00' }] },
       },
@@ -134,7 +135,7 @@ describe('onboarding (integration)', () => {
     expect(result.temporaryPassword).toBeTruthy();
     const prof = await ctx.repos.professionals.findByKeycloakUserId(
       'salon-aurora',
-      result.professional.keycloakUserId,
+      result.professional!.keycloakUserId,
     );
     expect(prof).not.toBeNull();
     expect(prof!.name).toBe('Andrea Pérez');
@@ -142,9 +143,57 @@ describe('onboarding (integration)', () => {
 
     const memberships = await ctx.repos.tenantUsers.findByKeycloakAndTenant(
       'salon-aurora',
-      result.professional.keycloakUserId,
+      result.professional!.keycloakUserId,
     );
     expect(memberships.some((m) => m.role === 'professional')).toBe(true);
+
+    const profile = await ctx.repos.userProfiles.findByKeycloakUserId(
+      result.professional!.keycloakUserId,
+    );
+    expect(profile).toMatchObject({ phone: '+573001112233', phoneVerified: false });
+  });
+
+  it('invita a usuario ya registrado en su bandeja y lo da de alta al aceptar', async () => {
+    const findByEmail = vi
+      .spyOn(ctx.services.identity, 'findByEmail')
+      .mockResolvedValueOnce({ sub: 'kc-existing-pro', email: 'viejo@example.com' } as any);
+    try {
+      const result = await ctx.services.onboarding.inviteProfessional({
+        actor: { keycloakUserId: 'kc-owner-1' },
+        tenantId: 'salon-aurora',
+        professional: {
+          name: 'Viejo',
+          lastName: 'Profesional',
+          email: 'viejo@example.com',
+          serviceIds: [service.id],
+        },
+      });
+      expect(result).toMatchObject({ linkedExistingAccount: true, invitation: { status: 'pending' } });
+      expect(result.temporaryPassword).toBeUndefined();
+      expect(result.professional).toBeUndefined();
+      expect(
+        await ctx.repos.professionals.findByKeycloakUserId('salon-aurora', 'kc-existing-pro'),
+      ).toBeNull();
+
+      const inbox = await ctx.services.onboarding.listInvitations('kc-existing-pro');
+      expect(inbox.some((i) => i.id === result.invitation!.id)).toBe(true);
+
+      await ctx.services.onboarding.respondToInvitation({
+        keycloakUserId: 'kc-existing-pro',
+        invitationId: result.invitation!.id,
+        accept: true,
+      });
+      expect(
+        await ctx.repos.professionals.findByKeycloakUserId('salon-aurora', 'kc-existing-pro'),
+      ).not.toBeNull();
+      const memberships = await ctx.repos.tenantUsers.findByKeycloakAndTenant(
+        'salon-aurora',
+        'kc-existing-pro',
+      );
+      expect(memberships.some((m) => m.role === 'professional')).toBe(true);
+    } finally {
+      findByEmail.mockRestore();
+    }
   });
 
   it('lista el directorio público solo con negocios activos', async () => {

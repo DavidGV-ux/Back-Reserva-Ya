@@ -9,6 +9,7 @@ import {
   PlatformUserRepository,
   RefundCaseRepository,
   PendingRegistrationRepository,
+  ProfessionalInvitationRepository,
   ProfessionalRepository,
   ServiceRepository,
   TenantAssetRepository,
@@ -52,6 +53,7 @@ export interface AppDependencies {
     pendingRegistrations: PendingRegistrationRepository;
     tenantAssets: TenantAssetRepository;
     refundCases: RefundCaseRepository;
+    invitations: ProfessionalInvitationRepository;
     audit: AuditLogRepository;
   };
   uow: UnitOfWork;
@@ -104,6 +106,8 @@ export class AppServices {
       services: deps.repos.services,
       professionals: deps.repos.professionals,
       tenantUsers: deps.repos.tenantUsers,
+      userProfiles: deps.repos.userProfiles,
+      invitations: deps.repos.invitations,
       identity: deps.identity,
     });
     this.catalog = new CatalogUseCases({

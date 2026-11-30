@@ -52,6 +52,7 @@ function makeOnboardingDeps(services: Service[] = []) {
   const deps = {
     tenants: {
       findBySlug: vi.fn(async () => undefined),
+      findById: vi.fn(async () => null),
       create: vi.fn(async (t: Tenant) => {
         createdTenants.push(t);
         return t;
@@ -73,6 +74,17 @@ function makeOnboardingDeps(services: Service[] = []) {
     tenantUsers: {
       createOrUpdate: vi.fn(async () => {}),
       findByIdentity: vi.fn(async () => []),
+    },
+    userProfiles: {
+      findByPhone: vi.fn(async () => null),
+      upsert: vi.fn(async (p) => p),
+    },
+    invitations: {
+      create: vi.fn(async (i) => i),
+      findById: vi.fn(async () => null),
+      findPendingByUserAndTenant: vi.fn(async () => null),
+      listByUser: vi.fn(async () => []),
+      save: vi.fn(async (i) => i),
     },
     identity: {
       provider: 'noop',
@@ -147,7 +159,8 @@ describe('fixes de seguridad — onboarding, roles, disponibilidad', () => {
         professional: { name: 'Ana', email: 'ana@example.com', serviceIds: ['svc-own'] },
       }),
     ).resolves.toMatchObject({ linkedExistingAccount: true });
-    expect(ok.createdProfessionals).toHaveLength(1);
+    expect(ok.deps.invitations.create).toHaveBeenCalled();
+    expect(ok.createdProfessionals).toHaveLength(0);
   });
 
   it('RY-PATCH-UNVALIDATED-VALUES: versionedPatch valida tipos y catalog revalida serviceIds', async () => {

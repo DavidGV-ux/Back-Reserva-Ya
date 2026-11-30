@@ -4,17 +4,21 @@ import {
   defaultWeeklySchedule,
   normalizeWeeklySchedule,
   Professional,
+  ProfessionalInvitation,
   Tenant,
   TenantUser,
 } from '../../../domain/entities';
 import {
   PlanRepository,
+  ProfessionalInvitationRepository,
   ProfessionalRepository,
   ServiceRepository,
   TenantRepository,
   TenantUserRepository,
+  UserProfileRepository,
 } from '../../../domain/ports/repositories';
 import { IdentityGateway } from '../../../domain/ports/gateways';
+import { normalizePhoneE164 } from '../../../shared/phone';
 import { hexId, uuid } from '../../../shared/id';
 import { createHash, randomBytes } from 'node:crypto';
 
@@ -79,6 +83,8 @@ export class OnboardingUseCases {
       services: ServiceRepository;
       professionals: ProfessionalRepository;
       tenantUsers: TenantUserRepository;
+      userProfiles: UserProfileRepository;
+      invitations: ProfessionalInvitationRepository;
       identity: IdentityGateway;
     },
   ) {}
@@ -251,6 +257,7 @@ export class OnboardingUseCases {
     tenantId: string;
     professional: {
       name: string;
+      lastName?: string;
       title?: string;
       avatarUrl?: string;
       serviceIds: string[];
@@ -259,7 +266,7 @@ export class OnboardingUseCases {
       weeklySchedule?: Record<string, Array<{ start: string; end: string }>>;
     };
   }): Promise<{
-    professional: {
+    professional?: {
       id: string;
       tenantId: string;
       name: string;
@@ -267,6 +274,7 @@ export class OnboardingUseCases {
     };
     linkedExistingAccount: boolean;
     temporaryPassword?: string;
+    invitation?: { id: string; status: 'pending' };
   }> {
     const { tenantId, actor } = args;
     const input = args.professional;
@@ -286,37 +294,148 @@ export class OnboardingUseCases {
     }
 
     const existingByEmail = await this.deps.identity.findByEmail(email);
-    let sub = existingByEmail?.sub;
-    let linkedExistingAccount = Boolean(sub);
-    let temporaryPassword: string | undefined;
-
-    if (!sub) {
-      temporaryPassword = tempPassword();
-      const created = await this.deps.identity.createUser({
-        username: `ry-${randomBytes(4).toString('hex')}`,
+    const sub = existingByEmail?.sub;
+    if (sub) {
+      // El usuario ya tiene cuenta: no le creamos clave ni lo damos de alta
+      // sin su consentimiento. Le queda una invitación en su bandeja.
+      const alreadyLinked = await this.deps.professionals.findByKeycloakUserId(tenantId, sub);
+      if (alreadyLinked) {
+        throw new ConflictError(
+          'PROFESSIONAL_ALREADY_LINKED',
+          `A professional linked to ${email} already exists in tenant ${tenantId}`,
+        );
+      }
+      const pending = await this.deps.invitations.findPendingByUserAndTenant(sub, tenantId);
+      if (pending) {
+        return { linkedExistingAccount: true, invitation: { id: pending.id, status: 'pending' } };
+      }
+      const tenant = await this.deps.tenants.findById(tenantId);
+      const invitation: ProfessionalInvitation = {
+        id: uuid(),
+        tenantId,
+        businessName: tenant?.name ?? tenantId,
+        keycloakUserId: sub,
         email,
-        firstName: input.name.trim().split(' ')[0],
-        lastName: input.name.trim().split(' ').slice(1).join(' '),
-        temporaryPassword,
-      });
-      sub = created.sub;
-      await this.deps.identity.ensureRealmRole(sub, 'ry_professional');
-    } else {
-      await this.deps.identity.ensureRealmRole(sub, 'ry_professional');
+        name: input.name.trim(),
+        ...(input.title ? { title: input.title } : {}),
+        serviceIds: input.serviceIds,
+        ...(input.weeklySchedule ? { weeklySchedule: input.weeklySchedule } : {}),
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      await this.deps.invitations.create(invitation);
+      return { linkedExistingAccount: true, invitation: { id: invitation.id, status: 'pending' } };
     }
 
-    const existing = await this.deps.professionals.findByKeycloakUserId(tenantId, sub);
+    // Cuenta nueva: la clave temporal se devuelve una sola vez (no se guarda)
+    // y Keycloak obliga a cambiarla en el primer login.
+    const temporaryPassword = tempPassword();
+    const created = await this.deps.identity.createUser({
+      username: `ry-${randomBytes(4).toString('hex')}`,
+      email,
+      firstName: input.name.trim(),
+      lastName: input.lastName?.trim() ?? '',
+      temporaryPassword,
+    });
+    const professional = await this.linkProfessional({
+      tenantId,
+      keycloakUserId: created.sub,
+      name: `${input.name.trim()}${input.lastName?.trim() ? ` ${input.lastName.trim()}` : ''}`,
+      title: input.title,
+      avatarUrl: input.avatarUrl,
+      serviceIds: input.serviceIds,
+      weeklySchedule: input.weeklySchedule,
+      phone: input.phone,
+      actor: actor.keycloakUserId,
+    });
+
+    const invitedPhone = normalizePhoneE164(input.phone);
+    if (invitedPhone) {
+      const phoneDigits = invitedPhone.replace(/\D/g, '');
+      const byPhone = await this.deps.userProfiles.findByPhone(phoneDigits);
+      if (!byPhone || byPhone.keycloakUserId === created.sub) {
+        const now = new Date().toISOString();
+        await this.deps.userProfiles.upsert({
+          keycloakUserId: created.sub,
+          phone: invitedPhone,
+          phoneDigits,
+          name: professional.name,
+          email,
+          phoneVerified: false,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    }
+
+    return { professional, linkedExistingAccount: false, temporaryPassword };
+  }
+
+  /** Bandeja del usuario: invitaciones pendientes o ya respondidas. */
+  async listInvitations(keycloakUserId: string): Promise<ProfessionalInvitation[]> {
+    return this.deps.invitations.listByUser(keycloakUserId);
+  }
+
+  /** Aceptar da de alta al profesional; rechazar solo cierra la invitación. */
+  async respondToInvitation(input: {
+    keycloakUserId: string;
+    invitationId: string;
+    accept: boolean;
+  }): Promise<{ tenantId: string; status: 'accepted' | 'rejected' }> {
+    const invitation = await this.deps.invitations.findById(input.invitationId);
+    if (!invitation || invitation.keycloakUserId !== input.keycloakUserId) {
+      throw new NotFoundError('ProfessionalInvitation', input.invitationId);
+    }
+    if (invitation.status !== 'pending') {
+      throw new ConflictError('INVITATION_ALREADY_ANSWERED', 'invitation was already answered');
+    }
+    if (input.accept) {
+      await this.deps.identity.ensureRealmRole(input.keycloakUserId, 'ry_professional');
+      await this.linkProfessional({
+        tenantId: invitation.tenantId,
+        keycloakUserId: input.keycloakUserId,
+        name: invitation.name,
+        title: invitation.title,
+        serviceIds: invitation.serviceIds,
+        weeklySchedule: invitation.weeklySchedule,
+        actor: input.keycloakUserId,
+      });
+    }
+    const status = input.accept ? 'accepted' : 'rejected';
+    await this.deps.invitations.save({
+      ...invitation,
+      status,
+      respondedAt: new Date().toISOString(),
+    });
+    return { tenantId: invitation.tenantId, status };
+  }
+
+  private async linkProfessional(input: {
+    tenantId: string;
+    keycloakUserId: string;
+    name: string;
+    title?: string;
+    avatarUrl?: string;
+    serviceIds: string[];
+    weeklySchedule?: Record<string, Array<{ start: string; end: string }>>;
+    phone?: string;
+    actor: string;
+  }): Promise<{ id: string; tenantId: string; name: string; keycloakUserId: string }> {
+    await this.deps.identity.ensureRealmRole(input.keycloakUserId, 'ry_professional');
+    const existing = await this.deps.professionals.findByKeycloakUserId(
+      input.tenantId,
+      input.keycloakUserId,
+    );
     if (existing) {
       throw new ConflictError(
         'PROFESSIONAL_ALREADY_LINKED',
-        `A professional linked to ${email} already exists in tenant ${tenantId}`,
+        `A professional linked to ${input.keycloakUserId} already exists in tenant ${input.tenantId}`,
       );
     }
-
     const professional: Professional = {
       id: uuid(),
-      tenantId,
-      name: input.name.trim(),
+      tenantId: input.tenantId,
+      name: input.name,
       title: input.title,
       avatarUrl: input.avatarUrl,
       serviceIds: input.serviceIds,
@@ -324,30 +443,23 @@ export class OnboardingUseCases {
         ? normalizeWeeklySchedule(input.weeklySchedule)
         : defaultWeeklySchedule(),
       active: true,
-      keycloakUserId: sub,
+      keycloakUserId: input.keycloakUserId,
       phone: input.phone,
       version: 1,
     };
-    await this.deps.professionals.create(professional, actor.keycloakUserId);
-
-    const membership: TenantUser = {
-      tenantId,
-      keycloakUserId: sub,
+    await this.deps.professionals.create(professional, input.actor);
+    await this.deps.tenantUsers.createOrUpdate({
+      tenantId: input.tenantId,
+      keycloakUserId: input.keycloakUserId,
       role: 'professional',
       status: 'active',
       syncedAt: new Date().toISOString(),
-    };
-    await this.deps.tenantUsers.createOrUpdate(membership);
-
+    });
     return {
-      professional: {
-        id: professional.id,
-        tenantId,
-        name: professional.name,
-        keycloakUserId: sub,
-      },
-      linkedExistingAccount,
-      ...(linkedExistingAccount ? {} : { temporaryPassword }),
+      id: professional.id,
+      tenantId: professional.tenantId,
+      name: professional.name,
+      keycloakUserId: input.keycloakUserId,
     };
   }
 

@@ -9,6 +9,7 @@ import { LedgerMongoRepository, NotificationMongoRepository, PaymentTransactionM
 import { AuditLogMongoRepository, PlatformUserMongoRepository, PendingRegistrationMongoRepository, TenantUserMongoRepository, UserProfileMongoRepository } from './users.repo';
 import { TenantAssetMongoRepository } from './tenant-assets.repo';
 import { RefundCaseMongoRepository } from './refund-cases.repo';
+import { ProfessionalInvitationMongoRepository } from './invitations.repo';
 
 export function createRepos(db: Db, session?: ClientSession): AppDependencies['repos'] {
   return {
@@ -28,6 +29,7 @@ export function createRepos(db: Db, session?: ClientSession): AppDependencies['r
     pendingRegistrations: new PendingRegistrationMongoRepository(db, session),
     tenantAssets: new TenantAssetMongoRepository(db, session),
     refundCases: new RefundCaseMongoRepository(db, session),
+    invitations: new ProfessionalInvitationMongoRepository(db, session),
     audit: new AuditLogMongoRepository(db, session),
   };
 }
