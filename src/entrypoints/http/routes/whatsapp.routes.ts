@@ -62,10 +62,8 @@ export function whatsappRouter(services: AppServices, verifier: KeycloakVerifier
       }
       const tenantId = req.query.tenantId;
       const appointmentId = param(req, 'appointmentId');
-      const identity = await services.whatsapp.resolveByPhone(parsed.data.phone);
-      if (identity.role !== 'client') {
-        throw new ForbiddenError('phone does not belong to a client');
-      }
+      // La propiedad se valida por teléfono en el historial: el mismo número
+      // puede ser dueño, profesional o cliente y debe poder cancelar sus citas.
       const history = await services.history.historyByClient({ tenantId, phone: parsed.data.phone });
       const owned = history.find((a) => a.id === appointmentId);
       if (!owned) {

@@ -133,6 +133,26 @@ describe('RY-WHATSAPP-CANCEL', () => {
     );
   });
 
+  it('cancela aunque el teléfono resuelva como dueño del negocio', async () => {
+    const appt = appointment(new Date(Date.now() + 48 * 3600_000).toISOString());
+    const m = mocks(appt);
+    (m.services.whatsapp.resolveByPhone as ReturnType<typeof vi.fn>).mockResolvedValue({
+      role: 'owner',
+      phone: PHONE,
+      tenantId: TENANT_ID,
+    });
+    const app = appFor(whatsappRouter(m.services, {} as KeycloakVerifier));
+
+    const res = await request(app)
+      .post(`/api/public/whatsapp/appointments/${APPOINTMENT_ID}/cancel`)
+      .query({ tenantId: TENANT_ID })
+      .set('x-whatsapp-secret', 'bot-secret')
+      .send({ phone: PHONE });
+
+    expect(res.status).toBe(200);
+    expect(m.cancelAppointment).toHaveBeenCalledTimes(1);
+  });
+
   it('la ruta del bot no es capturada por /:tenantId/appointments/:id/cancel', async () => {
     const appt = appointment(new Date(Date.now() + 48 * 3600_000).toISOString());
     const m = mocks(appt);
