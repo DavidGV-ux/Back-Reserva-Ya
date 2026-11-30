@@ -71,6 +71,7 @@ const blockSchema = z.object({
 
 const inviteProfessionalSchema = z.object({
   name: professionalName,
+  lastName: z.string().max(80).optional(),
   title: z.string().optional(),
   avatarUrl: z.string().optional(),
   email: z.string().email(),
@@ -326,6 +327,31 @@ export function rolesRouter(services: AppServices, verifier: KeycloakVerifier): 
         req.principal!.sub,
       );
       res.json({ ok: true, ...status });
+    }),
+  );
+
+  router.get(
+    '/me/invitations',
+    requireAuth(verifier),
+    asyncRoute(async (req, res) => {
+      res.json({ invitations: await services.onboarding.listInvitations(req.principal!.sub) });
+    }),
+  );
+
+  router.post(
+    '/me/invitations/:id/respond',
+    requireAuth(verifier),
+    asyncRoute(async (req, res) => {
+      const parsed = z.object({ accept: z.boolean() }).safeParse(req.body);
+      if (!parsed.success) {
+        throw new ValidationError('invalid invitation response', { issues: parsed.error.issues });
+      }
+      const result = await services.onboarding.respondToInvitation({
+        keycloakUserId: req.principal!.sub,
+        invitationId: param(req, 'id'),
+        accept: parsed.data.accept,
+      });
+      res.json({ ok: true, ...result });
     }),
   );
 

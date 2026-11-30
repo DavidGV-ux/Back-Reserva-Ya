@@ -3,6 +3,7 @@ export * from './appointment';
 export * from './availability';
 export * from './catalog';
 export * from './notifications';
+export * from './invitations';
 export * from './payments';
 export * from './profile';
 export * from './pending-registration';
