@@ -25,6 +25,9 @@ import { utcLocalStartMs } from '../../../shared/timezone';
 import { hexId, reference, uuid } from '../../../shared/id';
 import { CancellationRequestedBy, AppointmentStatus } from '../../../domain/entities/types';
 import { NotificationsUseCases } from '../notifications/notifications.usecases';
+import { RefundCasesUseCases } from '../refunds/refund-cases.usecases';
+import { RefundBankInput } from '../../../domain/rules/refund-rules';
+import { RefundDestination } from '../../../domain/entities';
 
 const OCCUPIED_STATUSES: AppointmentStatus[] = ['confirmed', 'pending_payment'];
 
@@ -49,6 +52,7 @@ export class BookingUseCases {
     private readonly uow: UnitOfWork,
     private readonly gateway: PaymentGatewayProvider,
     private readonly notifications?: NotificationsUseCases,
+    private readonly refundCases?: RefundCasesUseCases,
   ) {}
 
   async createAppointment(input: {
@@ -430,6 +434,10 @@ export class BookingUseCases {
     actor: string;
     /** Si se indica, la cita debe pertenecer a este profesional (cancelación desde su agenda). */
     professionalId?: string;
+    /** Destino elegido por el cliente; por defecto el método de pago original. */
+    destination?: RefundDestination;
+    /** Datos bancarios cifrados en el caso cuando el destino es otra cuenta. */
+    bank?: RefundBankInput;
   }): Promise<Appointment> {
     const appointment = await this.repos.appointments.findById(input.tenantId, input.appointmentId);
     if (!appointment) throw new NotFoundError('Appointment', input.appointmentId);
@@ -462,8 +470,9 @@ export class BookingUseCases {
       refundRateWithinWindow: 1,
     });
 
+    const destination = input.destination ?? 'original';
     let refundTransactionId: string | undefined;
-    if (decision.refundAmount > 0) {
+    if (decision.refundAmount > 0 && destination === 'original') {
       const original = appointment.paymentReference
         ? await this.repos.paymentTransactions.findByInternalReference(input.tenantId, appointment.paymentReference)
         : null;
@@ -496,7 +505,7 @@ export class BookingUseCases {
       );
     });
 
-    if (refundTransactionId && decision.refundAmount > 0) {
+    if (refundTransactionId) {
       await this.uow.withTransaction(async (tx) => {
         return tx.paymentTransactions.create(
           {
@@ -514,6 +523,18 @@ export class BookingUseCases {
           },
           input.actor,
         );
+      });
+    }
+
+    if (this.refundCases && decision.refundAmount > 0) {
+      await this.refundCases.createCancellationCase({
+        appointment,
+        tenant,
+        decision,
+        reason: input.reason,
+        bank: input.bank,
+        destination,
+        actor: input.actor,
       });
     }
 

@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { WeeklySchedule } from '../../../domain/entities/catalog';
 import { env } from '../../../config/env';
 import { param } from './params';
+import { ownerRefundResponseSchema } from './refund-schemas';
 
 const serviceSchema = z.object({
   name: z.string().min(1),
@@ -793,6 +794,38 @@ export function rolesRouter(services: AppServices, verifier: KeycloakVerifier): 
         actor: req.principal!.sub,
       });
       res.status(201).json(block);
+    }),
+  );
+
+  router.get(
+    '/owner/:tenantId/refund-cases',
+    requireAuth(verifier),
+    requireTenantHeader,
+    requireTenantMembership(services, ['owner']),
+    asyncRoute(async (req, res) => {
+      res.json(await services.refundCases.listForOwner(param(req, 'tenantId')));
+    }),
+  );
+
+  router.post(
+    '/owner/:tenantId/refund-cases/:caseId/response',
+    requireAuth(verifier),
+    requireTenantHeader,
+    requireTenantMembership(services, ['owner']),
+    asyncRoute(async (req, res) => {
+      const parsed = ownerRefundResponseSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new ValidationError('invalid refund response payload', { issues: parsed.error.issues });
+      }
+      res.json(
+        await services.refundCases.respondAsOwner({
+          tenantId: param(req, 'tenantId'),
+          caseId: param(req, 'caseId'),
+          message: parsed.data.message,
+          evidence: parsed.data.evidence,
+          actor: req.principal!.sub,
+        }),
+      );
     }),
   );
 

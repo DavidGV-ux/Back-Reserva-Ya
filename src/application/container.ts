@@ -7,6 +7,7 @@ import {
   PaymentTransactionRepository,
   PlanRepository,
   PlatformUserRepository,
+  RefundCaseRepository,
   PendingRegistrationRepository,
   ProfessionalRepository,
   ServiceRepository,
@@ -30,6 +31,7 @@ import { DashboardUseCases } from './usecases/dashboard/dashboard.usecases';
 import { NotificationsUseCases } from './usecases/notifications/notifications.usecases';
 import { WhatsappUseCases } from './usecases/whatsapp/whatsapp.usecases';
 import { ProfileUseCases } from './usecases/profile/profile.usecases';
+import { RefundCasesUseCases } from './usecases/refunds/refund-cases.usecases';
 import { env } from '../config/env';
 
 export interface AppDependencies {
@@ -49,6 +51,7 @@ export interface AppDependencies {
     userProfiles: UserProfileRepository;
     pendingRegistrations: PendingRegistrationRepository;
     tenantAssets: TenantAssetRepository;
+    refundCases: RefundCaseRepository;
     audit: AuditLogRepository;
   };
   uow: UnitOfWork;
@@ -74,6 +77,7 @@ export class AppServices {
   readonly notifications: NotificationsUseCases;
   readonly whatsapp: WhatsappUseCases;
   readonly profile: ProfileUseCases;
+  readonly refundCases: RefundCasesUseCases;
   readonly identity: IdentityGateway;
 
   constructor(deps: AppDependencies) {
@@ -114,6 +118,16 @@ export class AppServices {
       appointments: deps.repos.appointments,
       availabilityBlocks: deps.repos.availabilityBlocks,
     });
+    this.refundCases = new RefundCasesUseCases(
+      {
+        refundCases: deps.repos.refundCases,
+        appointments: deps.repos.appointments,
+        tenants: deps.repos.tenants,
+        paymentTransactions: deps.repos.paymentTransactions,
+      },
+      deps.uow,
+      deps.paymentGateway,
+    );
     this.booking = new BookingUseCases(
       {
         tenants: deps.repos.tenants,
@@ -128,6 +142,7 @@ export class AppServices {
       deps.uow,
       deps.paymentGateway,
       this.notifications,
+      this.refundCases,
     );
     this.payments = new PaymentsUseCases(
       deps.uow,

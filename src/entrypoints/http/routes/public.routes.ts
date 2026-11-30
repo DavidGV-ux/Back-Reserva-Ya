@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { param } from './params';
 import { resolveBookingPolicy } from '../../../domain/rules/booking-capacity';
 import { Appointment } from '../../../domain/entities';
+import { cancelWithRefundSchema, studyRefundSchema } from './refund-schemas';
 
 const createAppointmentSchema = z.object({
   serviceId: z.string().min(1),
@@ -248,17 +249,45 @@ export function publicRouter(services: AppServices, verifier: KeycloakVerifier):
   );
 
   router.post(
+    '/:tenantId/appointments/:appointmentId/refunds',
+    requireAuth(verifier),
+    requireTenantHeader,
+    requireTenantMembership(services, ['client']),
+    asyncRoute(async (req, res) => {
+      const parsed = studyRefundSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new ValidationError('invalid refund case payload', { issues: parsed.error.issues });
+      }
+      const refundCase = await services.refundCases.createStudyCase({
+        tenantId: param(req, 'tenantId'),
+        appointmentId: param(req, 'appointmentId'),
+        clientId: req.principal!.sub,
+        message: parsed.data.message,
+        evidence: parsed.data.evidence,
+        destination: parsed.data.destination,
+        bank: parsed.data.bank,
+      });
+      res.status(201).json(refundCase);
+    }),
+  );
+
+  router.post(
     '/:tenantId/appointments/:appointmentId/cancel',
     requireAuth(verifier),
     requireTenantHeader,
     requireTenantMembership(services, ['client']),
     asyncRoute(async (req, res) => {
-      const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
+      const parsed = cancelWithRefundSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw new ValidationError('invalid cancellation payload', { issues: parsed.error.issues });
+      }
       const appointment = await services.booking.cancelAppointment({
         tenantId: param(req, 'tenantId'),
         appointmentId: param(req, 'appointmentId'),
         requestedBy: 'client',
-        reason,
+        reason: parsed.data.reason,
+        destination: parsed.data.destination,
+        bank: parsed.data.bank,
         actor: req.principal!.sub,
       });
       res.json(appointment);

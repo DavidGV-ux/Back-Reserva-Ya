@@ -6,6 +6,7 @@ import {
   PaymentTransaction,
   Plan,
   Professional,
+  RefundCase,
   Service,
   Tenant,
   TenantRole,
@@ -232,6 +233,49 @@ export function paymentToDomain(doc: Doc): PaymentTransaction {
     currency: (doc.currency as PaymentTransaction['currency']) ?? 'COP',
     status: (doc.status as PaymentTransaction['status']) ?? 'pending',
     metadata: doc.metadata as Record<string, unknown> | undefined,
+    version: intToNumber(doc.version ?? 1),
+  };
+}
+
+export function refundCaseToDomain(doc: Doc): RefundCase {
+  const evidence = (doc.evidence ?? []) as Doc[];
+  const client = (doc.client ?? {}) as Doc;
+  return {
+    id: idToStr(doc._id),
+    tenantId: String(doc.tenant_id ?? ''),
+    appointmentId: idToStr(doc.appointment_id),
+    category: (doc.category as RefundCase['category']) ?? 'study',
+    status: (doc.status as RefundCase['status']) ?? 'pending',
+    amount: moneyToNumber(doc.amount),
+    currency: String(doc.currency ?? 'COP'),
+    reason: doc.reason as string | undefined,
+    clientMessage: doc.client_message as string | undefined,
+    ownerResponse: doc.owner_response as string | undefined,
+    evidence: evidence.map((item) => ({
+      name: String(item.name ?? ''),
+      contentType: String(item.content_type ?? ''),
+      dataUrl: String(item.data_url ?? ''),
+      size: intToNumber(item.size),
+      uploadedBy: (item.uploaded_by as RefundCase['evidence'][number]['uploadedBy']) ?? 'client',
+      createdAt: dateToIso(item.created_at),
+    })),
+    destination: (doc.destination as RefundCase['destination']) ?? 'original',
+    bankNameEncrypted: doc.bank_name_encrypted as string | undefined,
+    bankAccountEncrypted: doc.bank_account_encrypted as string | undefined,
+    bankAccountLast4: doc.bank_account_last4 as string | undefined,
+    client: {
+      name: String(client.name ?? ''),
+      email: client.email as string | undefined,
+      phone: client.phone as string | undefined,
+    },
+    serviceName: String(doc.service_name ?? ''),
+    startTime: dateToIso(doc.start_time),
+    paymentReference: doc.payment_reference as string | undefined,
+    adminNote: doc.admin_note as string | undefined,
+    refundReference: doc.refund_reference as string | undefined,
+    decidedAt: doc.decided_at ? dateToIso(doc.decided_at) : undefined,
+    decidedBy: doc.decided_by as string | undefined,
+    createdAt: dateToIso(doc.created_at),
     version: intToNumber(doc.version ?? 1),
   };
 }
